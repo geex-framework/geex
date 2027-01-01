@@ -81,7 +81,6 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (request.OrgCodes is { Count: > 0 } legacyOrgCodes)
             {
                 OrgCodes = OrgCodes.Concat(legacyOrgCodes).Distinct().ToImmutableArray();
-                AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
             }
         }
 
@@ -166,7 +165,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             foreach (var code in OrgCodes.Except(previous))
             {
                 if (_selectedOrganizations == null || !_selectedOrganizations.TryGetValue(code, out var target))
-                    throw TenantRelations.SelectionChanged();
+                    continue;
                 var org = DbContext.MemoryDataCache.Get<Org>(target.Id);
                 if (org == null || org.Code != code || (org.TenantCode ?? "") != (TenantCode ?? ""))
                     throw TenantRelations.SelectionChanged();

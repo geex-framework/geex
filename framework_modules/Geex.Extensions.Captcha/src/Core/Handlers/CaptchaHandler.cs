@@ -36,7 +36,9 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         cancellationToken.ThrowIfCancellationRequested();
         // pims 兼容：Purpose 缺省按 PasswordLogin（登录图形验证码）。
         var purpose = request.Purpose ?? CaptchaPurpose.PasswordLogin;
-        var subject = request.GetAuthenticationSubject();
+        var legacyUnboundImage = request.Purpose == null && request.CaptchaProvider == CaptchaProvider.Image &&
+                                 string.IsNullOrWhiteSpace(request.UserIdentifier);
+        var subject = legacyUnboundImage ? "" : request.GetAuthenticationSubject();
         var binding = purpose == CaptchaPurpose.PasswordReset
             ? PasswordRecovery.Subject(await PasswordRecovery.FindAccountAsync(uow, subject, cancellationToken))
             : subject;
@@ -64,6 +66,7 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         if (captcha is not SmsCaptcha)
         {
             await StoreAsync(key, challenge);
+            await cache.SetNamedAsync(captcha, keyOverride: captcha.Key, expireIn: CaptchaLifetime);
             return captcha;
         }
 
@@ -137,15 +140,19 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         return true;
     }
 
-    public Task<bool> TryConsumeAsync(CaptchaPurpose purpose, string subject, string key, string code, CancellationToken cancellationToken)
+    public async Task<bool> TryConsumeAsync(CaptchaPurpose purpose, string subject, string key, string code, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // pims 保留：BypassValidation 时验证直接通过（开发/测试）。
         if (_options.BypassValidation) return Task.FromResult(true);
         // LockRelease 用一条原子操作比较完整凭据并删除. 输入不匹配时保留原有效期, 允许纠正.
         var provider = CaptchaRoute.AuthenticationProvider(purpose) ?? uow.BusinessProvider(purpose);
-        return provider == null ? Task.FromResult(false)
-            : _database.LockReleaseAsync(CacheKey(provider, key), Challenge(Tenant, purpose, provider, subject, code));
+        if (provider == null) return Task.FromResult(false);
+        var released = await _database.LockReleaseAsync(CacheKey(provider, key), Challenge(Tenant, purpose, provider, subject, code));
+        if (!released && provider == CaptchaProvider.Image && !string.IsNullOrEmpty(subject))
+            // 兼容旧版未绑定账号主体的图片验证码（subject 为空串）。
+            released = await _database.LockReleaseAsync(CacheKey(provider, key), Challenge(Tenant, purpose, provider, "", code));
+        return released;
     }
 
     private static string CacheKey(CaptchaProvider provider, string key) =>

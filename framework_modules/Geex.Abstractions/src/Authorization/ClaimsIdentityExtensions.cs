@@ -114,7 +114,7 @@ public static class ClaimsIdentityExtensions
             }
             else
             {
-                ServiceLocator.Global.GetService<ILogger<ClaimsIdentity>>()?.LogWarning("Non array claim '{ClaimType}' with value '{ClaimValue}' already exists.", claim.Type, claim.Value);
+                ServiceLocator.Global?.GetService<ILogger<ClaimsIdentity>>()?.LogWarning("Non array claim '{ClaimType}' with value '{ClaimValue}' already exists.", claim.Type, claim.Value);
             }
         }
     }
