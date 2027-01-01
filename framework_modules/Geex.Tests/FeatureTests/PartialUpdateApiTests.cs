@@ -245,11 +245,10 @@ public class PartialUpdateApiTests(TestApplicationFactory factory) : TestsBase(f
         saved.RoleIds.ShouldBeEmpty();
         saved.OrgCodes.ShouldBeEmpty();
         saved.Claims.ShouldBeEmpty();
-        var (renamed, _) = await client.PostGqlRequest(EditUser, new
+        await Should.ThrowAsync<BusinessException>(() => saved.EditAsync(new EditUserRequest
         {
-            request = new { id, revision = saved.Revision, username = name + "_renamed" }
-        }, ignoreError: true);
-        ShouldRejectPatch(renamed, "editUser");
+            Id = id, Revision = saved.Revision, Username = name + "_renamed"
+        }));
         (await verify.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>().OneAsync(id)).Username.ShouldBe(name);
         await TestExtensions.WriteBusinessEvidence(nameof(UserPatchPreservesUnsubmittedClaimsAndClearsOnlyExplicitValues),
             new { id, saved.Nickname, saved.IsEnable, saved.Email, saved.RoleIds, saved.OrgCodes, claimCount = saved.Claims.Count });

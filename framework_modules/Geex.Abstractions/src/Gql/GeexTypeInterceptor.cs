@@ -130,6 +130,16 @@ namespace Geex.Gql
             ProcessOneOfConfiguration(completionContext, definition, runtimeType);
             ProcessInputFieldDefaults(completionContext, definition, runtimeType);
             ProcessLegacyRevisionNullability(completionContext, definition, runtimeType);
+            ProcessLegacyInputFieldVisibility(completionContext, definition, runtimeType);
+        }
+
+        private static void ProcessLegacyInputFieldVisibility(ITypeCompletionContext completionContext,
+            InputObjectTypeDefinition definition, Type runtimeType)
+        {
+            if (runtimeType.FullName != "Geex.Extensions.Identity.Requests.EditUserRequest" ||
+                completionContext.Services.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true) return;
+            var username = definition.Fields.FirstOrDefault(x => x.Name == "username");
+            if (username != null) username.Ignore = true;
         }
 
         // pims 壳 3：PIMS 宿主（注册 LegacyIdentityBehaviorOptions）的 revision 输入字段按旧契约可空，
