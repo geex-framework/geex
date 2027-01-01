@@ -68,13 +68,16 @@ public class CaptchaApiTests : TestsBase
         var schema = executor.Schema;
         var generation = schema.GetType<InputObjectType>(nameof(SendCaptchaRequest));
         var registration = schema.GetType<InputObjectType>(nameof(RegisterUserRequest));
-        foreach (var field in new[] { generation.Fields["purpose"], generation.Fields["captchaProvider"],
+        // pims fork 契约：purpose 可选（旧调用省略按密码登录图形码处理），validateCaptcha 保留旧校验入口。
+        generation.Fields["purpose"].DefaultValue.ShouldBeNull();
+        generation.Fields["purpose"].Type.ShouldNotBeOfType<NonNullType>();
+        foreach (var field in new[] { generation.Fields["captchaProvider"],
             registration.Fields["phoneNumber"], registration.Fields["captchaKey"], registration.Fields["captchaCode"] })
         {
             field.Type.ShouldBeOfType<NonNullType>();
             field.DefaultValue.ShouldBeNull();
         }
-        schema.GetType<ObjectType>("Mutation").Fields.Any(field => field.Name == "validateCaptcha").ShouldBeFalse();
+        schema.GetType<ObjectType>("Mutation").Fields.Any(field => field.Name == "validateCaptcha").ShouldBeTrue();
         schema.GetType<ObjectType>("Captcha").Fields.Any(field => field.Name == "code").ShouldBeFalse();
     }
 

@@ -211,7 +211,8 @@ namespace Geex.Extensions.Identity.Core.Handlers
             IEnumerable<string> selected = request switch
             {
                 PreviewOrganizationMemberTransferRequest preview => preview.UserIds,
-                TransferOrganizationMembersRequest confirmation => confirmation.Members.Select(x => x.Id),
+                TransferOrganizationMembersRequest confirmation when confirmation.Members is { Count: > 0 } => confirmation.Members.Select(x => x.Id),
+                TransferOrganizationMembersRequest => throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择成员."),
                 _ => throw new ArgumentOutOfRangeException(nameof(request))
             };
             var ids = selected.Distinct().ToList();

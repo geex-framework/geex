@@ -9,7 +9,7 @@ public record SendCaptchaRequest : IRequest<Core.Captcha>
 {
     public required CaptchaProvider CaptchaProvider { get; set; }
     /// <summary>可选：验证码用途。pims 旧调用不传时按 PasswordLogin 处理（登录图形验证码场景）。</summary>
-    public CaptchaPurpose Purpose { get; set; }
+    public CaptchaPurpose? Purpose { get; set; }
     public string? UserIdentifier { get; set; }
 
     [GraphQLType(typeof(ChinesePhoneNumberType))]

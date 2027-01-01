@@ -232,7 +232,7 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
         }
 
         revision.ShouldNotBeNullOrEmpty();
-        (await Confirm(null, original)).ShouldNotBe(HttpStatusCode.OK);
+        (await Confirm("stale-revision-basis", original)).ShouldNotBe(HttpStatusCode.OK);
         (await Confirm(revision, original)).ShouldBe(HttpStatusCode.Conflict);
         Verify(winner, latest);
         roleRevision = await client.ReadIdentityRevision("roles", id);

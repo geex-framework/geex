@@ -147,7 +147,7 @@ public sealed class DefaultAccessTests(TestApplicationFactory factory) : TestsBa
         {
             "Mutation.authenticate", "Mutation.checkTenant", "Mutation.federateAuthenticate",
             "Mutation.generateCaptcha", "Mutation.register", "Mutation.registerAndLinkLogin",
-            "Mutation.resetPasswordBySms", "Mutation.resolveLogin", "Query.orgsCache", "Query.usersCache", "Query.passwordLoginCaptchaRequired",
+            "Mutation.resetPasswordBySms", "Mutation.resolveLogin", "Query.orgsCache", "Query.rolesCache", "Query.usersCache", "Query.passwordLoginCaptchaRequired",
             "Query.smsPasswordRecoveryAvailable", "Query.enabledModules"
         }.Order());
     }

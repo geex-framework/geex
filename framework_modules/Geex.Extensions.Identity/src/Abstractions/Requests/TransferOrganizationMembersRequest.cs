@@ -5,8 +5,8 @@ namespace Geex.Extensions.Identity.Requests;
 
 public abstract record OrganizationTransferScope
 {
-    public required string SourceOrgId { get; init; }
-    public required string TargetOrgId { get; init; }
+    public string? SourceOrgId { get; init; }
+    public string? TargetOrgId { get; init; }
     public string SourceOrgCode { get; set; } = "";
     public string TargetOrgCode { get; set; } = "";
 }
@@ -20,7 +20,7 @@ public sealed record TransferOrganizationMembersRequest : OrganizationTransferSc
 {
     /// <summary>pims 旧契约：仅传用户 Id 列表时由 PIMS 宿主兼容处理直接按编码转移。</summary>
     public List<string>? UserIds { get; set; }
-    public required List<RevisionTarget> Members { get; init; }
+    public List<RevisionTarget>? Members { get; set; }
 }
 
 public sealed record OrganizationMemberTransfer(

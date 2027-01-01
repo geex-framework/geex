@@ -18,8 +18,6 @@ public sealed class CaptchaMutation : MutationExtension<CaptchaMutation>
     {
         base.Configure(descriptor);
         descriptor.Field(x => x.GenerateCaptcha(default!)).RedactLogFields("code", "key").AllowAnonymous();
-        // Geex 默认不暴露 validateCaptcha；pims 宿主在 Core.Module 的 Mutation 扩展里显式加回。
-        descriptor.Ignore(x => x.ValidateCaptcha(default!));
     }
 
     public async Task<Core.Captcha> GenerateCaptcha(SendCaptchaRequest request) => await _uow.Request(request);

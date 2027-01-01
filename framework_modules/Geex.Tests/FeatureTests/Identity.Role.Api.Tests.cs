@@ -323,12 +323,13 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryRolesCache_AsAnonymous_ShouldRequireAuthentication()
+        public async Task QueryRolesCache_AsAnonymous_PimsWhitelistAllowsAccess()
         {
+            // pims fork 契约：rolesCache 与 usersCache/orgsCache 同为匿名登录前置白名单缓存（见 RoleQuery）。
             using var client = AnonymousClient;
             var (result, _) = await client.PostGqlRequest("{ rolesCache { id } }", ignoreError: true);
-            result["errors"].ShouldNotBeNull()[0]!["extensions"]!["code"]!.GetValue<string>().ShouldBe("AUTH_NOT_AUTHORIZED");
-            (result["data"]?["rolesCache"]).ShouldBeNull();
+            result["errors"].ShouldBeNull();
+            result["data"]?["rolesCache"].ShouldNotBeNull();
         }
 
         [Fact]
