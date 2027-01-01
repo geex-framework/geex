@@ -154,7 +154,11 @@ public sealed class RbacEnforcer : IRbacEnforcer
         PermissionSubject.Require(id);
         if (id == GeexConstants.SuperAdminId && _uow.GetCurrentUser()?.IsSuperAdmin != true)
             throw InvalidTarget();
-        return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id) ?? throw InvalidTarget();
+        // pims 兼容：init_admin 等“先创建后分配”的迁移场景下，用户尚在 Attach 未提交状态，
+        // 查询库内快照找不到时回退到当前工作单元已跟踪实体（提交期仍有唯一约束与乐观锁兜底）。
+        return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id)
+            ?? _uow.DbContext.DbDataCache.Get<IAuthUser>(id)
+            ?? throw InvalidTarget();
     }
 
     private static BusinessException InvalidTarget() =>
