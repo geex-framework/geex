@@ -180,7 +180,7 @@ public partial class Message : Entity<Message>, IMessage, ISaveIntercepted, IRev
     [HotChocolate.GraphQLIgnore]
     public void Edit(EditMessageRequest request)
     {
-        this.RequireRevision(request.Id, request.Revision);
+        this.RequireRevision(request.Id, request.Revision ?? this.Revision ?? "");
         if (request.Severity is { HasValue: true, Value: null } ||
             request.MessageType is { HasValue: true, Value: null })
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "消息级别/类型不能为空.");

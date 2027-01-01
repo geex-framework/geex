@@ -73,6 +73,10 @@ public interface IUnitOfWork : IRepository, IBus, IDisposable
     public Task<long> DeleteAsync<T>(string id, CancellationToken cancellation = default)
             where T : IEntityBase;
 
+    /// <summary>pims 旧契约：删除单个实体（走 GeexDbContext 跟踪删除链）。</summary>
+    public Task<long> DeleteAsync<T>(T entity, CancellationToken cancellation = default)
+        where T : IEntityBase;
+
     /// <summary>按当前数据范围匹配实体并执行各自的删除规则.</summary>
     public Task<long> DeleteAsync<T>(Expression<Func<T, bool>> expression,
         CancellationToken cancellation = default) where T : IEntityBase;

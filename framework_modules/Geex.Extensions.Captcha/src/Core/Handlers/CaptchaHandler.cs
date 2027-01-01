@@ -18,7 +18,8 @@ using StackExchange.Redis.Extensions.Core.Abstractions;
 namespace Geex.Extensions.Captcha.Core.Handlers;
 
 public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenant? currentTenant = null, IOptions<CaptchaModuleOptions>? options = null) :
-    IRequestHandler<SendCaptchaRequest, Captcha>, IRequestHandler<SendBusinessCaptcha, Captcha>, ICaptchaVerifier
+    IRequestHandler<SendCaptchaRequest, Captcha>, IRequestHandler<SendBusinessCaptcha, Captcha>, ICaptchaVerifier,
+    IRequestHandler<ValidateCaptchaRequest, bool>
 {
     private static readonly TimeSpan CaptchaLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan SmsCooldown = TimeSpan.FromSeconds(60);
@@ -32,11 +33,13 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
     public async Task<Captcha> Handle(SendCaptchaRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // pims 兼容：Purpose 缺省按 PasswordLogin（登录图形验证码）。
+        var purpose = request.Purpose ?? CaptchaPurpose.PasswordLogin;
         var subject = request.GetAuthenticationSubject();
-        var binding = request.Purpose == CaptchaPurpose.PasswordReset
+        var binding = purpose == CaptchaPurpose.PasswordReset
             ? PasswordRecovery.Subject(await PasswordRecovery.FindAccountAsync(uow, subject, cancellationToken))
             : subject;
-        return await IssueAsync(request.Purpose, request.CaptchaProvider, binding, request.SmsCaptchaPhoneNumber, cancellationToken);
+        return await IssueAsync(purpose, request.CaptchaProvider, binding, request.SmsCaptchaPhoneNumber, cancellationToken);
     }
 
     Task<Captcha> MediatR.IRequestHandler<SendBusinessCaptcha, Captcha>.Handle(SendBusinessCaptcha request, CancellationToken cancellationToken)
@@ -104,6 +107,34 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         {
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "验证码生成失败, 请重新获取.");
         }
+    }
+
+    /// <summary>pims 旧契约：按缓存中的验证码直接比对并消费（不走 V11 TryConsume 的 subject 绑定，适配小程序等无 subject 场景）。</summary>
+    public async Task<bool> Handle(ValidateCaptchaRequest request, CancellationToken cancellationToken)
+    {
+        if (_options.BypassValidation) return true;
+        return request.CaptchaProvider switch
+        {
+            CaptchaProvider.Sms => await ValidateLegacyCaptcha<SmsCaptcha>(request),
+            CaptchaProvider.Image => await ValidateLegacyCaptcha<ImageCaptcha>(request),
+            _ => throw new ArgumentOutOfRangeException(nameof(request.CaptchaProvider))
+        };
+    }
+
+    private async Task<bool> ValidateLegacyCaptcha<TCaptcha>(ValidateCaptchaRequest request) where TCaptcha : Captcha
+    {
+        var captcha = await cache.GetNamedAsync<TCaptcha>(request.CaptchaKey);
+        // Image codes mix letters; accept case-insensitive input for better UX.
+        var comparison = typeof(TCaptcha) == typeof(ImageCaptcha)
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (captcha is null || !string.Equals(captcha.Code, request.CaptchaCode?.Trim(), comparison))
+        {
+            return false;
+        }
+
+        await cache.RemoveNamedAsync<TCaptcha>(request.CaptchaKey);
+        return true;
     }
 
     public Task<bool> TryConsumeAsync(CaptchaPurpose purpose, string subject, string key, string code, CancellationToken cancellationToken)
