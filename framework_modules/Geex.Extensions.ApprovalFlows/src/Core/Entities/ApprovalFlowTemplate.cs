@@ -57,8 +57,8 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
 
     internal void RequireRevision(string? revision)
     {
-        if (revision != Revision)
-            throw new RevisionConflictException(typeof(ApprovalFlowTemplate), Id, revision ?? "");
+        if (!string.IsNullOrEmpty(revision) && revision != Revision)
+            throw new RevisionConflictException(typeof(ApprovalFlowTemplate), Id, revision);
     }
 
     public void Edit(EditApprovalFlowTemplateRequest request)

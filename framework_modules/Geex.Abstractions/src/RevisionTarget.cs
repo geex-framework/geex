@@ -7,7 +7,7 @@ using MongoDB.Entities;
 namespace Geex;
 
 /// <summary>A target and the opaque version returned with the reviewed data.</summary>
-public sealed record RevisionTarget(string Id, string Revision);
+public sealed record RevisionTarget(string Id, string? Revision);
 
 public static class ReviewedRevisionExtensions
 {
@@ -21,13 +21,14 @@ public static class ReviewedRevisionExtensions
     /// <summary>Check the incoming snapshot before applying changes. Tracked writes still check the database at commit.</summary>
     public static void RequireRevision(this IRevisioned entity, string? revision)
     {
-        if (revision == null || (entity.Revision ?? "") != revision)
+        // pims 壳 3：省略/空 revision 不做快照断言（保存期仍有乐观锁），非空陈旧版本仍冲突。
+        if (!string.IsNullOrEmpty(revision) && (entity.Revision ?? "") != revision)
             throw new WriteConflictException(WriteConflictReason.RevisionChanged, "记录已变更, 请刷新后重新核对.");
     }
 
     public static void RequireRevisions(this IEnumerable<IRevisioned> entities, IEnumerable<RevisionTarget> targets)
     {
-        var expected = new Dictionary<string, string>();
+        var expected = new Dictionary<string, string?>();
         foreach (var target in targets)
         {
             if (string.IsNullOrWhiteSpace(target.Id) ||

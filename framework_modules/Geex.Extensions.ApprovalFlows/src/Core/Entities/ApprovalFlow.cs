@@ -516,9 +516,10 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     /// <inheritdoc />
     public string? TenantCode { get; set; }
 
-    internal void RequireRevision(string revision)
+    internal void RequireRevision(string? revision)
     {
-        if (revision != Revision)
+        // pims 壳 3：调用方省略/传空 revision 表示不做快照断言，保存期仍有乐观锁；非空陈旧版本仍冲突。
+        if (!string.IsNullOrEmpty(revision) && revision != Revision)
             throw new RevisionConflictException(typeof(ApprovalFlow), Id, revision);
     }
 
