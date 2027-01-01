@@ -124,7 +124,8 @@ public sealed class RbacEnforcer : IRbacEnforcer
         var user = RequireUser(userId);
         if (roles.Count != 0)
         {
-            var selected = _uow.Query<IAuthRole>().InTenant(user.TenantCode)
+            var legacyRoleScope = _uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+            var selected = (legacyRoleScope ? _uow.Query<IAuthRole>() : _uow.Query<IAuthRole>().InTenant(user.TenantCode))
                 .Where(role => roles.Contains(role.Id)).ToList();
             var selectedIds = selected.Select(role => role.Id)
                 .Concat(TrackedEntities<IAuthRole>()
@@ -363,6 +364,7 @@ public sealed class RbacEnforcer : IRbacEnforcer
             .ToListAsync(cancellationToken);
         var bySubject = stored.ToLookup(rule => (rule.PType, rule.V0));
         var policyChanged = false;
+        var legacyScope = _uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
         foreach (var key in _changed)
         {
             var additions = _pending[key].ToDictionary(RuleKey);
@@ -381,8 +383,11 @@ public sealed class RbacEnforcer : IRbacEnforcer
                 foreach (var link in removals) _removedMemberships.Add((key.Subject, link.V1));
                 foreach (var link in additions.Values)
                 {
-                    var role = context.MemoryDataCache.Get<IAuthRole>(link.V1);
-                    if (user == null || role == null || (role.TenantCode ?? "") != (user.TenantCode ?? ""))
+                    var role = context.MemoryDataCache.Get<IAuthRole>(link.V1)
+                        ?? (legacyScope ? TrackedEntities<IAuthRole>().FirstOrDefault(x => x.Id == link.V1) : null);
+                    if (user == null && legacyScope)
+                        user = TrackedEntities<IAuthUser>().FirstOrDefault(x => x.Id == key.Subject);
+                    if (user == null || role == null || (!legacyScope && (role.TenantCode ?? "") != (user.TenantCode ?? "")))
                         throw new WriteConflictException(WriteConflictReason.SelectionChanged, "成员关系已变化, 请重新选择.");
                     if (!_removedMemberships.Contains((key.Subject, link.V1))) role.MarkRevisionChanged();
                 }

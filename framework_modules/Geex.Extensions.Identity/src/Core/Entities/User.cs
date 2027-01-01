@@ -31,6 +31,7 @@ namespace Geex.Extensions.Identity.Core.Entities
 {
     public partial class User : Entity<User>, IUser, ITenantImpactMember
     {
+        private bool _legacyOrgAssignment;
         public string Revision { get; set => field = value ?? ""; } = "";
 
         [JsonConstructor]
@@ -80,7 +81,7 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (orgs.Count > 0) ApplyValidatedOrgs(orgs);
             if (request.OrgCodes is { Count: > 0 } legacyOrgCodes)
             {
-                OrgCodes = OrgCodes.Concat(legacyOrgCodes).Distinct().ToImmutableArray();
+                ApplyLegacyOrgCodes(OrgCodes.Concat(legacyOrgCodes));
             }
         }
 
@@ -142,8 +143,20 @@ namespace Geex.Extensions.Identity.Core.Entities
 
         public Task AssignOrgs(params IEnumerable<string> orgs)
         {
+            if (ServiceProvider?.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true)
+            {
+                this.RequireTracked();
+                ApplyLegacyOrgCodes(orgs);
+                return Task.CompletedTask;
+            }
             ApplyValidatedOrgs(this.RequireTracked().RequireOrganizations(TenantCode, orgs));
             return Task.CompletedTask;
+        }
+
+        internal void ApplyLegacyOrgCodes(IEnumerable<string> codes)
+        {
+            OrgCodes = codes.Distinct().ToImmutableArray();
+            _legacyOrgAssignment = true;
         }
 
         internal void ApplyValidatedOrgs(List<Org> organizations) =>
@@ -165,7 +178,10 @@ namespace Geex.Extensions.Identity.Core.Entities
             foreach (var code in OrgCodes.Except(previous))
             {
                 if (_selectedOrganizations == null || !_selectedOrganizations.TryGetValue(code, out var target))
-                    continue;
+                {
+                    if (_legacyOrgAssignment) continue;
+                    throw TenantRelations.SelectionChanged();
+                }
                 var org = DbContext.MemoryDataCache.Get<Org>(target.Id);
                 if (org == null || org.Code != code || (org.TenantCode ?? "") != (TenantCode ?? ""))
                     throw TenantRelations.SelectionChanged();

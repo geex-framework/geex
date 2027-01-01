@@ -24,9 +24,15 @@ public class AuthorizationHandler(IRbacEnforcer enforcer)
         return Task.FromResult<IEnumerable<string>>(enforcer.GetImplicitPermissionsForUser(request.Subject));
     }
 
-    public Task Handle(AuthorizeRequest request, CancellationToken cancellationToken)
+    public async Task Handle(AuthorizeRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.PermissionRevision))
+        {
+            // pims 旧调用未传 PermissionRevision：按旧直写契约全量写入且不受租户权限目录上限拦截。
+            await enforcer.SetPermissionsAsync(request.Target, request.AllowedPermissions.Select(p => p.Value));
+            return;
+        }
         enforcer.SetPermissions(request);
         return Task.CompletedTask;
     }

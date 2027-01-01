@@ -56,9 +56,20 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<bool> Handle(AssignRoleRequest request, CancellationToken cancellationToken)
         {
-            var targetList = request.Targets is { Count: > 0 } || request.UserIds is not { Count: > 0 }
-                ? request.Targets
-                : request.UserIds.Select(id => new RevisionTarget(id, "")).ToList();
+            if (Uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true && request.UserIds is { Count: > 0 })
+            {
+                var legacyUsers = Uow.Query<User>().Where(x => request.UserIds.Contains(x.Id)).ToList();
+                var legacyRoles = Uow.Query<Role>().Where(x => request.Roles.Contains(x.Id)).ToList()
+                    .Select(role => new RevisionTarget(role.Id, role.Revision)).ToList();
+                foreach (var user in legacyUsers)
+                {
+                    var before = History.Capture(user);
+                    user.ApplyValidatedRoles(legacyRoles);
+                    History.Record(user, before, "角色分配");
+                }
+                return Task.FromResult(true);
+            }
+            var targetList = request.Targets;
             var users = ReviewedUsers(targetList);
             var roles = Uow.RequireRoles(users.MemberTenant(), request.Roles);
             foreach (var user in users)
@@ -117,6 +128,26 @@ namespace Geex.Extensions.Identity.Core.Handlers
 
         public Task<bool> Handle(ChangeOrganizationMembersRequest request, CancellationToken cancellationToken)
         {
+            if (request.Organization == null && !string.IsNullOrWhiteSpace(request.OrgCode) &&
+                Uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true)
+            {
+                var legacyIds = request.UserIds.Distinct().ToList();
+                if (legacyIds.Count == 0 || legacyIds.Count > 200 || !Uow.Query<IOrg>().Any(x => x.Code == request.OrgCode))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织及 1-200 名用户.");
+                var legacyUsers = Uow.Query<User>().Where(x => legacyIds.Contains(x.Id)).ToList();
+                if (legacyUsers.Count != legacyIds.Count)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分用户不存在或不可访问, 请刷新后重试.");
+                foreach (var user in legacyUsers)
+                {
+                    var before = History.Capture(user);
+                    var next = request.Add ? user.OrgCodes.Append(request.OrgCode).Distinct().ToList()
+                        : user.OrgCodes.Where(x => x != request.OrgCode).ToList();
+                    if (user.OrgCodes.SequenceEqual(next)) continue;
+                    user.ApplyLegacyOrgCodes(next);
+                    History.Record(user, before, request.Add ? "添加组织成员" : "移出组织成员");
+                }
+                return Task.FromResult(true);
+            }
             var ids = request.UserIds?.Distinct().ToList();
             if (ids is not { Count: > 0 and <= 200 } || request.Organization == null)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织及 1-200 名用户.");
@@ -142,6 +173,29 @@ namespace Geex.Extensions.Identity.Core.Handlers
             if (!Uow.DbContext.TryEnsureTransaction())
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "转移组织成员需要数据库支持事务.");
             Uow.DbContext.RequireDomainEventSuccess = true;
+            if (request.Members is not { Count: > 0 } && request.UserIds is { Count: > 0 } &&
+                Uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true)
+            {
+                var ids = request.UserIds.Distinct().ToList();
+                if (ids.Count == 0 || ids.Count > 200 || string.IsNullOrWhiteSpace(request.SourceOrgCode)
+                    || string.IsNullOrWhiteSpace(request.TargetOrgCode) || request.SourceOrgCode == request.TargetOrgCode)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择不同的来源和目标组织及 1-200 名用户.");
+                var orgs = Uow.Query<Org>().Where(x => x.Code == request.SourceOrgCode || x.Code == request.TargetOrgCode).ToList();
+                var source = orgs.Where(x => x.Code == request.SourceOrgCode).ToList();
+                var target = orgs.Where(x => x.Code == request.TargetOrgCode).ToList();
+                if (source.Count != 1 || target.Count != 1 || source[0].TenantCode != target[0].TenantCode)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "组织不存在或不可访问, 请刷新后重试.");
+                var users = Uow.Query<User>().Where(x => ids.Contains(x.Id)).ToList();
+                if (users.Count != ids.Count || users.Any(x => x.TenantCode != source[0].TenantCode || !x.OrgCodes.Contains(request.SourceOrgCode)))
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "所选成员已发生变化或不可访问, 请刷新后重试.");
+                foreach (var user in users)
+                {
+                    var before = History.Capture(user);
+                    user.ApplyLegacyOrgCodes(user.OrgCodes.Where(x => x != request.SourceOrgCode).Append(request.TargetOrgCode).Distinct().ToList());
+                    History.Record(user, before, "转移组织成员");
+                }
+                return Task.FromResult(true);
+            }
             foreach (var (user, transfer, target) in PrepareTransfer(Uow, request))
             {
                 var before = History.Capture(user);

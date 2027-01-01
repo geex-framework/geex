@@ -18,6 +18,8 @@ public sealed record PreviewOrganizationMemberTransferRequest : OrganizationTran
 
 public sealed record TransferOrganizationMembersRequest : OrganizationTransferScope, IRequest<bool>
 {
+    /// <summary>pims 旧契约：仅传用户 Id 列表时由 PIMS 宿主兼容处理直接按编码转移。</summary>
+    public List<string>? UserIds { get; set; }
     public required List<RevisionTarget> Members { get; init; }
 }
 

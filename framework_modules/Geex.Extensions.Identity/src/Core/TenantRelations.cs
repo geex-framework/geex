@@ -94,7 +94,8 @@ internal static class TenantRelations
     {
         var codes = references.Distinct().ToList();
         if (codes.Count == 0) return [];
-        var organizations = uow.Query<Org>().InTenant(tenantCode);
+        var legacyUnscoped = string.IsNullOrEmpty(tenantCode) && uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+        var organizations = legacyUnscoped ? uow.Query<Org>() : uow.Query<Org>().InTenant(tenantCode);
         var found = organizations.Where(o => codes.Contains(o.Code)).ToList();
         var complete = found.Count == codes.Count && found.DistinctBy(o => o.Code).Count() == codes.Count;
         if (!complete)
@@ -119,7 +120,8 @@ internal static class TenantRelations
     {
         var ids = references.Distinct().ToList();
         if (ids.Count == 0) return [];
-        var roles = uow.Query<Role>().InTenant(tenantCode).Where(x => ids.Contains(x.Id)).ToDictionary(x => x.Id);
+        var legacyUnscoped = string.IsNullOrEmpty(tenantCode) && uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+        var roles = (legacyUnscoped ? uow.Query<Role>() : uow.Query<Role>().InTenant(tenantCode)).Where(x => ids.Contains(x.Id)).ToDictionary(x => x.Id);
         if (roles.Count != ids.Count)
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分角色不存在或不可访问, 请刷新后重试.");
         return ids.Select(id => new RevisionTarget(id, roles[id].Revision)).ToArray();

@@ -58,7 +58,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     {
         var revision = template.Revision;
         template = ApprovalFlowTemplate.RequireVisible(uow, template.Id);
-        template.RequireRevision(revision);
+        if (revision != null) template.RequireRevision(revision);
         if (template.FormFields.Count != 0)
             throw new UserFriendlyException("该模板包含流程表单, 请使用支持填写流程表单的发起入口.");
 
@@ -87,7 +87,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         var definitions = template.Nodes.OrderBy(node => node.Index).ToList();
         if (inputs != null)
         {
-            template.RequireRevision(revision);
+            if (revision != null) template.RequireRevision(revision);
             if (!definitions.Select(node => node.Id).SequenceEqual(inputs.Select(input => input.Id)))
                 throw new UserFriendlyException("审批节点与模板不一致, 请重新选择模板.");
         }
