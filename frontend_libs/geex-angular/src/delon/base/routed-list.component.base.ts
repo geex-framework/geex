@@ -6,6 +6,7 @@ import { addDays, startOfDay } from "date-fns";
 import { STChange } from "@delon/abc/st";
 import { cloneDeep, isEqual } from "lodash-es";
 import type { Apollo, TypedDocumentNode } from "apollo-angular";
+import { gql } from "apollo-angular";
 
 import { GeexEditConflict } from "../../edit-conflict";
 import { GeexHint } from "../types";
@@ -34,6 +35,9 @@ export class ListPageParams<T> {
   ps?: number;
   sort?: ListSort | null;
 }
+
+/** pims 旧批量操作契约：按实体类型拼接 submit/approve 等审批变更（保留给既有业务页面）。 */
+export type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" | "unSubmit";
 
 @Component({ template: "", standalone: true })
 export abstract class RoutedListComponent<
@@ -380,5 +384,101 @@ export abstract class RoutedListComponent<
     this.msgSrv.success(this.I18N.Geex.mutation.success);
     await this.refresh();
     return true;
+  }
+
+  /** pims 旧签名重载：按操作名与实体类型执行审批批量变更（与 V11 document 形态重载并存）。 */
+  protected batchOperation(operation: BatchOperationName, entityType: string, remark?: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const selectedData = this.selectedData();
+      const filtered = this.filterBatchIds(operation, selectedData);
+      if (filtered.error) {
+        this.msgSrv.warning(filtered.error);
+        resolve(false);
+        return;
+      }
+      const ids = filtered.ids;
+      if (!ids.length) {
+        this.msgSrv.warning("至少选择一项");
+        resolve(false);
+        return;
+      }
+
+      const apiName = this.buildBatchMutation(operation, entityType);
+      this.confirmBatch(operation, apiName, ids, remark).then(resolve);
+    });
+  }
+
+  protected filterBatchIds(
+    operation: BatchOperationName,
+    selectedData: Array<GeexHint<TDto>>,
+  ): { ids: any[]; error?: string } {
+    let ids = selectedData.map(x => x["id"]);
+    if (selectedData[0]?.["approveStatus"] == undefined) {
+      return { ids };
+    }
+    let text = "";
+    switch (operation) {
+      case "delete":
+      case "submit":
+        ids = selectedData.filter(x => x["approveStatus"] === "Default").map(x => x["id"]);
+        text = "只能操作未上报状态的数据";
+        break;
+      case "approve":
+      case "unSubmit":
+        ids = selectedData.filter(x => x["approveStatus"] === "Submitted").map(x => x["id"]);
+        text = "只能操作已上报状态的数据";
+        break;
+      case "unApprove":
+        ids = selectedData.filter(x => x["approveStatus"] === "Approved").map(x => x["id"]);
+        text = "只能操作已审核状态的数据";
+        break;
+    }
+    if (ids.length === 0) {
+      return { ids, error: text };
+    }
+    return { ids };
+  }
+
+  protected buildBatchMutation(operation: BatchOperationName, entityType: string): string {
+    if (operation === "delete") {
+      return `
+          mutation ${operation}${entityType}($ids: [String!]!) {
+            ${operation}${entityType}(ids: $ids)
+          }
+        `;
+    }
+    return `
+      mutation ${operation}${entityType}($ids: [String!], $remark:String) {
+        ${operation}${entityType}(ids: $ids, remark:$remark)
+      }
+      `;
+  }
+
+  protected confirmBatch(
+    operation: BatchOperationName,
+    apiName: string,
+    ids: any[],
+    remark?: string,
+  ): Promise<boolean> {
+    return new Promise((resolve) => {
+      const common = (this.I18N as { Common?: { action?: { get?(k: string): string }; message?: { get?(k: string): string } } }).Common;
+      const alertMessage = common?.action?.get?.(operation) ?? operation;
+      this.nzModalSrv.confirm({
+        nzTitle: `确认${alertMessage}吗？`,
+        nzOnOk: async () => {
+          await (this.apollo.mutate({
+            mutation: gql(apiName),
+            variables: {
+              remark,
+              ids,
+            },
+          }) as any).firstValuePromise();
+          this.msgSrv.success(common?.message?.get?.(operation) ?? "ok");
+          await this.refresh();
+          resolve(true);
+        },
+        nzOnCancel: () => resolve(false),
+      });
+    });
   }
 }
