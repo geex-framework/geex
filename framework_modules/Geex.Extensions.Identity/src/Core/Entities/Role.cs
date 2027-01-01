@@ -106,7 +106,7 @@ namespace Geex.Extensions.Identity.Core.Entities
         public bool IsEnabled
         {
             get;
-            internal set
+            set
             {
                 if (field == value) return;
                 field = value;

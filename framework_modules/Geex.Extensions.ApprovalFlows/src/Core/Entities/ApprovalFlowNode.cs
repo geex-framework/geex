@@ -260,6 +260,9 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     }
     //public ImmutableDictionary<string, string> AttachFiles { get; set; } = new Dictionary<string, string>().ToImmutableDictionary();
 
+    /// <summary>pims 旧签名：不传流程版本时取当前流程版本（保存期仍有乐观锁）。</summary>
+    public void SaveForm(List<ApprovalFormValue> values) => SaveForm(ApprovalFlow.Value.Revision ?? "", values);
+
     public void SaveForm(string revision, List<ApprovalFormValue> values)
     {
         ApprovalFlow.Value.RequireRevision(revision);

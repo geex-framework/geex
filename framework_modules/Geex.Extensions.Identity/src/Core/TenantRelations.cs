@@ -75,9 +75,11 @@ internal static class TenantRelations
         var expectedIds = new Dictionary<string, string>();
         foreach (var reference in references)
         {
-            if (string.IsNullOrWhiteSpace(reference?.Id) || string.IsNullOrWhiteSpace(reference.Code))
+            // pims 兼容：OrgCodes 旧契约允许空 Id（仅编码引用），按编码解析且不做 Id 断言。
+            if (string.IsNullOrWhiteSpace(reference?.Code))
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择有效组织.");
-            if (!expectedIds.TryAdd(reference.Code, reference.Id) && expectedIds[reference.Code] != reference.Id)
+            var referenceId = reference.Id ?? "";
+            if (!expectedIds.TryAdd(reference.Code, referenceId) && expectedIds[reference.Code] != referenceId)
                 throw SelectionChanged();
         }
         return RequireOrganizations(uow, tenantCode, expectedIds.Keys, purpose, expectedIds);
@@ -109,7 +111,7 @@ internal static class TenantRelations
             }
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "部分组织不存在/编码重复或不可访问, 请刷新后重试.");
         }
-        if (expectedIds != null && found.Any(org => expectedIds[org.Code] != org.Id))
+        if (expectedIds != null && found.Any(org => !string.IsNullOrEmpty(expectedIds[org.Code]) && expectedIds[org.Code] != org.Id))
             throw SelectionChanged();
         var byCode = found.ToDictionary(org => org.Code);
         return codes.Select(code => byCode[code]).ToList();

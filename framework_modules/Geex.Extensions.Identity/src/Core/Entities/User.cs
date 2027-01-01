@@ -168,7 +168,11 @@ namespace Geex.Extensions.Identity.Core.Entities
             AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
         }
 
-        public void AssignRoles(params IEnumerable<string> roles) =>
+        public Task AssignRoles(params IEnumerable<string> roles)
+        {
+            ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
+            return Task.CompletedTask;
+        }
             ApplyValidatedRoles(this.RequireTracked().RequireRoles(TenantCode, roles));
 
         private IReadOnlyList<RevisionTarget> _selectedRoles = [];
