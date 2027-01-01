@@ -10,7 +10,7 @@ using NetCasbin.Model;
 
 namespace Geex.Extensions.Authorization.Core.Casbin;
 
-internal sealed class CasbinPolicyCache(IServiceScopeFactory scopes)
+public sealed class CasbinPolicyCache(IServiceScopeFactory scopes)
 {
     private sealed record RoleState(string Revision, bool Enabled, string? TenantCode);
 

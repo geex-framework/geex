@@ -9,7 +9,7 @@ using StackExchange.Redis.Extensions.Core.Abstractions;
 namespace Geex.Extensions.Authorization.Core.Casbin;
 
 /// <summary>Notifications expire remote snapshots early. Every access decision still checks committed data.</summary>
-internal sealed class PolicyInvalidation(CasbinPolicyCache cache, IRedisConnectionPoolManager pool,
+public sealed class PolicyInvalidation(CasbinPolicyCache cache, IRedisConnectionPoolManager pool,
     GeexCoreModuleOptions options, IHostEnvironment environment, ILogger<PolicyInvalidation> logger) : IHostedService
 {
     private readonly RedisChannel _channel = RedisChannel.Literal(
