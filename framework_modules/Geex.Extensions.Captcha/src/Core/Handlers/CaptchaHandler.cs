@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 using Geex.MultiTenant;
 using MediatX;
 using StackExchange.Redis;
+using StackExchange.Redis.Extensions.Core;
 using StackExchange.Redis.Extensions.Core.Abstractions;
 
 namespace Geex.Extensions.Captcha.Core.Handlers;
@@ -113,12 +114,11 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
     public async Task<bool> Handle(ValidateCaptchaRequest request, CancellationToken cancellationToken)
     {
         if (_options.BypassValidation) return true;
-        return request.CaptchaProvider switch
-        {
-            CaptchaProvider.Sms => await ValidateLegacyCaptcha<SmsCaptcha>(request),
-            CaptchaProvider.Image => await ValidateLegacyCaptcha<ImageCaptcha>(request),
-            _ => throw new ArgumentOutOfRangeException(nameof(request.CaptchaProvider))
-        };
+        if (request.CaptchaProvider == CaptchaProvider.Sms)
+            return await ValidateLegacyCaptcha<SmsCaptcha>(request);
+        if (request.CaptchaProvider == CaptchaProvider.Image)
+            return await ValidateLegacyCaptcha<ImageCaptcha>(request);
+        throw new ArgumentOutOfRangeException(nameof(request.CaptchaProvider));
     }
 
     private async Task<bool> ValidateLegacyCaptcha<TCaptcha>(ValidateCaptchaRequest request) where TCaptcha : Captcha
