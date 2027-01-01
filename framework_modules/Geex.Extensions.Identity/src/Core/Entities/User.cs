@@ -300,6 +300,21 @@ namespace Geex.Extensions.Identity.Core.Entities
             }
             if (roles != null) ApplyValidatedRoles(roles);
             if (organizations != null) ApplyValidatedOrgs(organizations);
+            if (request.Username.HasValue)
+            {
+                if (!legacyNullsPreserve)
+                    throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名不可通过此入口修改.");
+                var username = request.Username.Value;
+                if (username != null && username != Username)
+                {
+                    if (string.IsNullOrWhiteSpace(username))
+                        throw new BusinessException(GeexExceptionType.ValidationFailed, message: "用户名不能为空.");
+                    CheckReservedUsername(username);
+                    if (work.Query<User>().InTenant(TenantCode).Any(other => other.Id != Id && other.Username == username))
+                        throw new WriteConflictException(WriteConflictReason.DuplicateValue, "用户名已存在.", "username");
+                    Username = username;
+                }
+            }
             history.Record(this, before, "编辑用户");
         }
 

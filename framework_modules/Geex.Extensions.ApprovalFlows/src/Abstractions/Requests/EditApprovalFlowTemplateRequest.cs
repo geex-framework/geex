@@ -15,6 +15,7 @@ public record EditApprovalFlowTemplateRequest : IApprovalFlowTemplateDate
 
     /// <inheritdoc />
     public OrganizationReference? Organization { get; set; }
+    public string? OrgCode { get; set; }
     List<IApprovalFlowNodeTemplateData> IApprovalFlowTemplateDate.ApprovalFlowNodeTemplates =>
         ApprovalFlowNodeTemplates is null ? [] : [.. ApprovalFlowNodeTemplates];
     public List<ApprovalFlowNodeTemplateData> ApprovalFlowNodeTemplates { get; set; }
