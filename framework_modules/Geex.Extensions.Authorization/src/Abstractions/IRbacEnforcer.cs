@@ -2,8 +2,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Geex.Extensions.Authorization.Core.Casbin;
 using Geex.Extensions.Authorization.Requests;
 using Geex.MultiTenant;
+using MongoDB.Bson;
+using MongoDB.Entities;
 
 namespace Geex.Extensions.Authorization;
 
@@ -40,6 +43,43 @@ public interface IRbacEnforcer
     List<string> GetPermissions(string subject) => subject == GeexConstants.SuperAdminId
         ? AppPermission.DynamicValues.Select(permission => permission.Value).ToList()
         : GetPermissionSources(subject).Keys.ToList();
+
+    /// <summary>pims 兼容契约：用户直接权限与角色继承权限全集（已提交快照）。</summary>
+    List<string> GetImplicitPermissionsForUser(string userId) => GetPermissions(userId);
+
+    /// <summary>pims 兼容契约：为用户追加角色并立即写入存储、刷新缓存（不经当前工作单元暂存）。</summary>
+    Task<bool> AddRolesForUserAsync(string userId, IEnumerable<string> roleIds)
+    {
+        var existing = CasbinMongoAdapter.LoadMemberships([userId])[userId].ToHashSet();
+        var additions = roleIds.Where(roleId => PermissionSubject.IsConcrete(roleId) && existing.Add(roleId))
+            .Select(roleId => NewRule("g", userId, roleId, "", "")).ToList();
+        if (additions.Count > 0) DB.Collection<CasbinRule>().InsertMany(additions);
+        Reload();
+        return Task.FromResult(true);
+    }
+
+    /// <summary>pims 兼容契约：全量替换主体直接权限并立即写入存储、刷新缓存（允许未建档主体直接授权）。</summary>
+    Task SetPermissionsAsync(string userId, IEnumerable<string> permissions)
+    {
+        var rules = permissions.Distinct().Select(value =>
+        {
+            var permission = AppPermission.FromExistedValue(value, noException: true) ?? new AppPermission(value);
+            return NewRule("p", userId, permission.Mod, permission.Obj, permission.Field);
+        }).ToList();
+        var collection = DB.Collection<CasbinRule>();
+        collection.DeleteMany(rule => rule.PType == "p" && rule.V0 == userId);
+        if (rules.Count > 0) collection.InsertMany(rules);
+        Reload();
+        return Task.CompletedTask;
+    }
+
+    private static CasbinRule NewRule(string type, string v0, string v1, string v2, string v3) => new()
+    {
+        Id = ObjectId.GenerateNewId().ToString(),
+        CreatedOn = DateTimeOffset.UtcNow,
+        ModifiedOn = DateTimeOffset.UtcNow,
+        PType = type, V0 = v0, V1 = v1, V2 = v2, V3 = v3
+    };
 
     bool Enforce(string sub, string mod, string obj, string fields = "");
     bool Enforce(string sub, AppPermission permission) => Enforce(sub, permission.Mod, permission.Obj, permission.Field);
