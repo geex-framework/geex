@@ -185,7 +185,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 var org = DbContext.MemoryDataCache.Get<Org>(target.Id);
                 if (org == null || org.Code != code || (org.TenantCode ?? "") != (TenantCode ?? ""))
                     throw TenantRelations.SelectionChanged();
-                org.RequireRevision(target.Revision);
+                org.RequireRevision(target.Revision ?? org.Revision ?? "");
                 org.MarkRevisionChanged();
             }
             AddDomainEvent(new UserOrgChangedEvent(Id, [.. OrgCodes]) { TenantCode = TenantCode ?? string.Empty });
@@ -220,7 +220,7 @@ namespace Geex.Extensions.Identity.Core.Entities
                 var role = DbContext.MemoryDataCache.Get<Role>(target.Id);
                 if (role == null || (role.TenantCode ?? "") != (TenantCode ?? ""))
                     throw new WriteConflictException(WriteConflictReason.SelectionChanged, "所选角色已变化, 请刷新后重新选择.");
-                role.RequireRevision(target.Revision);
+                role.RequireRevision(target.Revision ?? role.Revision ?? "");
                 role.MarkRevisionChanged();
             }
             return changed;

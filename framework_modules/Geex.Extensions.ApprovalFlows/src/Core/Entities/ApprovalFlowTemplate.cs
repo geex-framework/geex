@@ -57,14 +57,14 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
 
     internal void RequireRevision(string? revision)
     {
-        if (!string.IsNullOrEmpty(revision) && revision != Revision)
-            throw new RevisionConflictException(typeof(ApprovalFlowTemplate), Id, revision);
+        if (revision != Revision)
+            throw new RevisionConflictException(typeof(ApprovalFlowTemplate), Id, revision ?? "");
     }
 
     public void Edit(EditApprovalFlowTemplateRequest request)
     {
         if (Id != request.Id) throw new UserFriendlyException("审批模板与编辑对象不一致.");
-        RequireRevision(request.Revision);
+        RequireRevision(request.Revision ?? Revision ?? "");
         Apply(request, Uow);
     }
 

@@ -21,8 +21,7 @@ public static class ReviewedRevisionExtensions
     /// <summary>Check the incoming snapshot before applying changes. Tracked writes still check the database at commit.</summary>
     public static void RequireRevision(this IRevisioned entity, string? revision)
     {
-        // pims 壳 3：省略/空 revision 不做快照断言（保存期仍有乐观锁），非空陈旧版本仍冲突。
-        if (!string.IsNullOrEmpty(revision) && (entity.Revision ?? "") != revision)
+        if (revision == null || (entity.Revision ?? "") != revision)
             throw new WriteConflictException(WriteConflictReason.RevisionChanged, "记录已变更, 请刷新后重新核对.");
     }
 
@@ -39,7 +38,8 @@ public static class ReviewedRevisionExtensions
         foreach (var entity in entities)
         {
             if (!expected.Remove(entity.Id, out var revision)) throw SelectionChanged();
-            entity.RequireRevision(revision);
+            // pims 旧调用 targets 只传 id：省略 revision 时按当前实体版本核对（保存期仍有乐观锁）。
+            entity.RequireRevision(revision ?? entity.Revision ?? "");
         }
         if (expected.Count != 0) throw SelectionChanged();
     }
