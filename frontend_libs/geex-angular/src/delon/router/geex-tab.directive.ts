@@ -8,6 +8,11 @@ import { firstValueFrom, from } from "rxjs";
 import { inspectPageRegions } from "../layout/page-regions";
 import { GeexTabPolicy } from "./geex-tab-policy";
 import { GeexTabService } from "./geex-tab.service";
+import { pageTypeIcons, tabPageType } from "./tab-page-type";
+
+function iconName(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
 
 @Directive({
   selector: "layout-default-nav[geexTabMenu]",
@@ -45,18 +50,28 @@ export class GeexTabsDirective implements OnInit, OnDestroy {
     }
   }
 
-  icon(item: ReuseItem): string | undefined {
+  private route(item: ReuseItem) {
     const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
-    const pageIcon = snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
-    if (pageIcon !== undefined) return typeof pageIcon === "string" ? pageIcon.trim() || undefined : undefined;
+    return snapshot && this.reuse.getTruthRoute(snapshot);
+  }
+
+  prefixIcon(item: ReuseItem): string | undefined {
+    const prefixIcon = this.route(item)?.data["prefixIcon"];
+    if (prefixIcon !== undefined) return iconName(prefixIcon);
 
     this.menuChanges();
-    const path = this.policy.menuPath(item.url);
+    const path = this.policy.menuPath(item.url, true);
     const icon = path.at(-1)?.icon ?? path.at(-2)?.icon;
-    if (typeof icon === "object" && icon?.type === "icon" && typeof icon.value === "string") {
-      return icon.value.trim() || undefined;
-    }
-    return undefined;
+    return typeof icon === "object" && icon?.type === "icon" ? iconName(icon.value) : undefined;
+  }
+
+  suffixIcon(item: ReuseItem): string | undefined {
+    const route = this.route(item);
+    if (!route) return undefined;
+    const suffixIcon = route.data["suffixIcon"];
+    if (suffixIcon !== undefined) return iconName(suffixIcon);
+    const type = tabPageType(route)();
+    return type && pageTypeIcons[type];
   }
 
   ngOnInit(): void {

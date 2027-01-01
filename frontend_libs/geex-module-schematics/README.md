@@ -1,6 +1,6 @@
 # @geexcode/geex-module-schematics
 
-Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.1 init` from the root. In a source checkout, install workspace dependencies first.
+Use the project CLI from the repository root or a subdirectory. The CLI discovers one `server/<name>.Server` and `client/admin/ClientApp`. In a new project with the released packages, run `pnpm dlx @geexcode/geex-module-schematics@11.0.2 init` from the root. In a source checkout, install workspace dependencies first.
 
 ## Project commands
 
@@ -26,7 +26,7 @@ The project commands support `--json`. The single stdout object contains `comman
 
 The v11 solution template includes six [project skills](files/skills/catalog.json). A fresh checkout already contains the instructions, references and scripts. [Codex discovers repository skills](https://learn.chatgpt.com/docs/build-skills) from `.agents/skills/` and loads the selected instructions on demand. The project’s `AGENTS.md` links each task to its local skill.
 
-Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.1 skills init`.
+Run the following commands from `client/admin/ClientApp` with the CLI matching the project. For a Git repository without the admin package, use the matching release from its root, for example `pnpm dlx @geexcode/geex-module-schematics@11.0.2 skills init`.
 
 | Command | Result |
 | --- | --- |
@@ -44,6 +44,7 @@ Keep local workflows in separate skill directories and project-specific rules ou
 Start with `pnpm exec geex check --json`. The CLI checks `src` and the module installation paths recorded in `.geex/modules.json` before contacting the API. Each `migration.obsolete` finding names a file and the migration action.
 
 - For one tab per path, migrate `data: { singleton: true }` to `data: { tab: { reuse: "path" } }`. Review how the page identifies a tab before migrating a `false` setting. The CLI reports the file and line for manual review and leaves the router source intact.
+- When upgrading from 11.0.1, update the [tab title template](../geex-angular/README.md#页签图标) and remove `data.pageIcon` on standard routes. Use `data.prefixIcon` for a custom menu icon or `data.suffixIcon` for a custom page type icon. Set both to `false` for text only.
 - Check the server's `appsettings*.json` and deployment overrides. `Logging:Elasticsearch:AutoRegisterTemplate` defaults to `false` in v11 even with a `TemplateName`. Choose `true` if this host registers the template or `false` when the deployment manages it. A warning about implicit configuration does not rewrite the host.
 - Replace old Blob requests with `geex.blobStorage` or `deleteBlobObject(ids: $ids)`. Read `code`, `name` and `isEnabled` from `TenantCheckResult`. Move shared notification subscriptions to `geex.messaging`.
 - Review old login pages, layout resolvers, Blob routes and organization selectors manually. Migrate imports and custom operations before removing the retired files. The check recognizes the retired UI paths even after edits. This includes `lock.page.ts` and `register-result.page.ts` under `src/app/features/auth/pages` in projects without a module manifest. Move any retained custom page to its own route and update imports. A current GraphQL document and its generated client can keep their existing paths.

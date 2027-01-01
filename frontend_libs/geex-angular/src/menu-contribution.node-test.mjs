@@ -121,22 +121,34 @@ function tabBar(t, items, url, data = {}) {
   const menus = injector.get(MenuService);
   menus.add(items);
   const tabs = injector.get(api.GeexTabsDirective);
-  return { menus, cache, policy: injector.get(api.GeexTabPolicy), icon: (key = url) => tabs.icon({ url: key }) };
+  return {
+    menus, cache, policy: injector.get(api.GeexTabPolicy),
+    icon: (key = url) => tabs.prefixIcon({ url: key }),
+    suffix: (key = url) => tabs.suffixIcon({ url: key }),
+  };
 }
 
 it("uses each tab's own route icon before its matching menu, including cached pages", t => {
-  const { icon, cache } = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", { pageIcon: "team" });
-  cache.set("/users/edit/4", { _snapshot: { firstChild: { data: { pageIcon: "edit" } } } });
+  const { icon, cache } = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", { prefixIcon: "team" });
+  cache.set("/users/edit/4", { _snapshot: { firstChild: { data: { prefixIcon: "edit" } } } });
   assert.equal(icon(), "team");
   assert.equal(icon("/users/edit/4"), "edit");
 });
 
-it("keeps a text-only tab when pageIcon is false even with a menu icon", t => {
-  const { icon } = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", { pageIcon: false });
+it("allows the prefix and suffix to be turned off independently", t => {
+  const { icon, suffix } = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", {
+    prefixIcon: false, suffixIcon: "star",
+  });
   assert.equal(icon(), undefined);
+  assert.equal(suffix(), "star");
+  const plain = tabBar(t, [{ link: "/users", icon: "anticon-user" }], "/users", {
+    prefixIcon: false, suffixIcon: false,
+  });
+  assert.equal(plain.icon(), undefined);
+  assert.equal(plain.suffix(), undefined);
 });
 
-it("matches menu icons and default tab reuse by exact path across filters and fragments", t => {
+it("applies the menu icon to child paths while keeping menu tab reuse exact", t => {
   const url = "/identity/user?page=2#row";
   const { icon, policy } = tabBar(t, [{ icon: "anticon-team", children: [
     { link: "/identity/user", icon: "anticon anticon-user" },
@@ -144,23 +156,52 @@ it("matches menu icons and default tab reuse by exact path across filters and fr
   assert.equal(icon(), "user");
   assert.equal(policy.key(url), "/identity/user");
   assert.equal(policy.key(url, { routeConfig: { data: { tab: { reuse: "full" } } } }), url);
-  for (const path of ["/identity/user/edit/4?from=2", "/identity/users?from=2"]) {
-    assert.equal(icon(path), undefined);
-    assert.equal(policy.key(path), path);
-  }
+  const edit = "/identity/user/edit/4?from=2#profile";
+  assert.equal(icon(edit), "user");
+  assert.equal(policy.key(edit), edit);
+  assert.equal(icon("/identity/users?from=2"), undefined);
+  assert.equal(icon("/identity/user-log/4"), undefined);
 });
 
-it("inherits only the direct parent of an exact menu target", t => {
+it("prefers the longest menu path and ignores root and partial segment prefixes", t => {
+  const { icon } = tabBar(t, [
+    { link: "/", icon: "anticon-home" },
+    { link: "/flows", icon: "anticon-audit" },
+    { link: "/flows/inbox", icon: "anticon-inbox" },
+  ], "/flows/inbox/42/edit?next=/flows#title");
+  assert.equal(icon(), "inbox");
+  assert.equal(icon("/flows/inbox"), "inbox");
+  assert.equal(icon("/flows/inbox-old/42"), "audit");
+  assert.equal(icon("/flow/1"), undefined);
+  assert.equal(icon("/"), "home");
+});
+
+it("inherits only the direct parent of the matched menu target", t => {
   const { icon } = tabBar(t, [{ icon: "anticon-audit", children: [
     { link: "/flows/inbox" }, { children: [{ link: "/flows/tags" }] },
   ] }], "/flows/inbox");
   assert.equal(icon(), "audit");
-  assert.equal(icon("/flows/inbox/42"), undefined);
+  assert.equal(icon("/flows/inbox/42"), "audit");
   assert.equal(icon("/flows/tags"), undefined);
+  assert.equal(icon("/flows/tags/42"), undefined);
+});
+
+it("uses per-route suffix overrides independently of menu icons, including cached pages", t => {
+  const { icon, suffix, cache } = tabBar(t, [{ link: "/jobs", icon: "anticon-clock-circle" }], "/jobs/1", {
+    suffixIcon: "  star  ",
+  });
+  cache.set("/jobs/2", { _snapshot: { firstChild: { data: { suffixIcon: false } } } });
+  cache.set("/jobs/3", { _snapshot: { firstChild: { data: { suffixIcon: "file-search" } } } });
+  assert.equal(icon(), "clock-circle");
+  assert.equal(suffix(), "star");
+  assert.equal(icon("/jobs/2"), "clock-circle");
+  assert.equal(suffix("/jobs/2"), undefined);
+  assert.equal(suffix("/jobs/3"), "file-search");
+  assert.equal(suffix("/jobs/not-open"), undefined);
 });
 
 it("updates background tab icons when the effective menu changes or is cleared", t => {
-  const { menus, icon, cache } = tabBar(t, [{ link: "/jobs", icon: "anticon-schedule" }], "/other", { pageIcon: "edit" });
+  const { menus, icon, cache } = tabBar(t, [{ link: "/jobs", icon: "anticon-schedule" }], "/other", { prefixIcon: "edit" });
   cache.set("/jobs", { _snapshot: { data: {} } });
   const backgroundIcon = computed(() => icon("/jobs"));
   assert.equal(backgroundIcon(), "schedule");

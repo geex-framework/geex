@@ -23,6 +23,7 @@ import { GEEX_I18N } from "../tokens";
   styleUrl: "./edit-page-layout.component.css",
   template: `
     <geex-page-header [attr.inert]="saving() ? '' : null" [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [pageType]="recordName() === null ? 'create' : 'edit'"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
       [backText]="backText() ?? labels?.back" (back)="back.emit()" />
     <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域">

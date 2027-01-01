@@ -197,10 +197,10 @@ class GeexSubscriptionConnection {
     state = new BehaviorSubject("disconnected");
     changes = this.state.asObservable();
     update(state) { this.state.next(state); }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexSubscriptionConnection, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexSubscriptionConnection, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexSubscriptionConnection, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexSubscriptionConnection, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexSubscriptionConnection, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexSubscriptionConnection, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -727,10 +727,10 @@ class GeexHttpInterceptor {
             return of(ev);
         }), catchError((err) => this.handleData(err, newReq, next)), finalize(() => { }));
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexHttpInterceptor, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexHttpInterceptor });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexHttpInterceptor, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexHttpInterceptor });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexHttpInterceptor, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexHttpInterceptor, decorators: [{
             type: Injectable
         }], ctorParameters: () => [] });
 
@@ -1085,10 +1085,10 @@ class GeexDataChanges {
         const unregister = lifetime.onDestroy(close);
         return () => { unregister(); close(); };
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexDataChanges, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexDataChanges, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexDataChanges, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexDataChanges, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexDataChanges, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexDataChanges, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -1203,8 +1203,8 @@ async function confirmDiscard(modal, labels, page, title) {
 class ChangeReviewComponent {
     data = inject(NZ_MODAL_DATA);
     labels = inject(GEEX_I18N).Geex.mutation;
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ChangeReviewComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ChangeReviewComponent, isStandalone: true, selector: "geex-change-review", ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ChangeReviewComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: ChangeReviewComponent, isStandalone: true, selector: "geex-change-review", ngImport: i0, template: `
     <p>{{ data.allow ? labels.comparison : labels.reviewOnly }}</p>
     @if (data.rows.length) {
       <div class="comparison">
@@ -1228,7 +1228,7 @@ class ChangeReviewComponent {
     }
   `, isInline: true, styles: [".comparison{max-height:50vh;overflow:auto}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{padding:8px;border:1px solid #dedede;text-align:start;vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}thead{background:#f5f6f8;color:#242b36}\n"] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ChangeReviewComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ChangeReviewComponent, decorators: [{
             type: Component,
             args: [{ standalone: true, selector: "geex-change-review", template: `
     <p>{{ data.allow ? labels.comparison : labels.reviewOnly }}</p>
@@ -1764,10 +1764,10 @@ class GeexAuthLogin {
             this.storage.remember = remember;
         this.oauth.initCodeFlow(returnUrl, params);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogin, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogin, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexAuthLogin, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexAuthLogin, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogin, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexAuthLogin, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -1810,10 +1810,10 @@ class DebuggerBlockerService {
             }
         }, true);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DebuggerBlockerService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DebuggerBlockerService, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: DebuggerBlockerService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: DebuggerBlockerService, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DebuggerBlockerService, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: DebuggerBlockerService, decorators: [{
             type: Injectable,
             args: [{
                     providedIn: "root",
@@ -1863,10 +1863,10 @@ class GeexModuleActivation {
         }
         this.active.set(new Set(names));
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexModuleActivation, deps: [{ token: i0.Injector }], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexModuleActivation, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexModuleActivation, deps: [{ token: i0.Injector }], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexModuleActivation, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexModuleActivation, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexModuleActivation, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }], ctorParameters: () => [{ type: i0.Injector }] });
@@ -2293,10 +2293,10 @@ class GeexStartupService {
             }
         });
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexStartupService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexStartupService });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexStartupService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexStartupService });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexStartupService, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexStartupService, decorators: [{
             type: Injectable
         }] });
 
@@ -2322,10 +2322,10 @@ class GeexTranslateLoader {
         }
         return of({});
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTranslateLoader, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTranslateLoader, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTranslateLoader, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTranslateLoader, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTranslateLoader, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTranslateLoader, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -2456,10 +2456,10 @@ class GeexI18nService {
     get currentLang() {
         return this.translate.currentLang || this.translate.getDefaultLang() || this._default;
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexI18nService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexI18nService });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexI18nService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexI18nService });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexI18nService, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexI18nService, decorators: [{
             type: Injectable
         }], ctorParameters: () => [] });
 
@@ -2526,10 +2526,10 @@ class GeexAuthLogout {
         await this.router.navigateByUrl(this.loginPath);
         this.afterLoginNavigate();
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogout, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogout, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexAuthLogout, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexAuthLogout, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexAuthLogout, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexAuthLogout, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -2617,10 +2617,10 @@ class BusinessComponentBase {
     can(permission) {
         return this.acl.can(permission);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: BusinessComponentBase, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: BusinessComponentBase });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: BusinessComponentBase, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: BusinessComponentBase });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: BusinessComponentBase, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: BusinessComponentBase, decorators: [{
             type: Injectable
         }] });
 
@@ -3149,8 +3149,8 @@ function geexTabKey(url, policy) {
 class GeexTabPolicy {
     menus = inject(MenuService);
     defaults = inject(GEEX_TAB_DEFAULTS);
-    menuPath(url) {
-        return this.menus.getPathByUrl(geexTabPath(url), false);
+    menuPath(url, recursive = false) {
+        return this.menus.getPathByUrl(geexTabPath(url), recursive);
     }
     resolve(url, snapshot) {
         while (snapshot?.firstChild)
@@ -3165,10 +3165,10 @@ class GeexTabPolicy {
     key(url, snapshot) {
         return geexTabKey(url, this.resolve(url, snapshot));
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabPolicy, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabPolicy, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabPolicy, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabPolicy, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -3226,10 +3226,10 @@ class ListInvalidation {
     get originKey() {
         return this.location.getState()?.geexTab?.origin?.key;
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListInvalidation, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListInvalidation, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ListInvalidation, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ListInvalidation, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListInvalidation, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ListInvalidation, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }] });
@@ -3356,10 +3356,10 @@ class GeexTabService {
         }
         return true;
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, providedIn: "root" });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabService, providedIn: "root" });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabService, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabService, decorators: [{
             type: Injectable,
             args: [{ providedIn: "root" }]
         }], ctorParameters: () => [] });
@@ -3565,10 +3565,10 @@ class RoutedComponent extends BusinessComponentBase {
     isEqualToDefault(value, defaultValue) {
         return geexIsEqual(value, defaultValue);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedComponent, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedComponent });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedComponent, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedComponent });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedComponent, decorators: [{
             type: Injectable
         }], ctorParameters: () => [] });
 
@@ -4215,13 +4215,30 @@ class RoutedListComponent extends RoutedComponent {
         await this.refresh();
         return true;
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedListComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.0", type: RoutedListComponent, isStandalone: true, selector: "ng-component", usesInheritance: true, ngImport: i0, template: "", isInline: true });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedListComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.26", type: RoutedListComponent, isStandalone: true, selector: "ng-component", usesInheritance: true, ngImport: i0, template: "", isInline: true });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedListComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedListComponent, decorators: [{
             type: Component,
             args: [{ template: "", standalone: true }]
         }], ctorParameters: () => [] });
+
+const pageTypeIcons = {
+    list: "unordered-list",
+    create: "plus",
+    detail: "file-text",
+    edit: "edit",
+};
+// A detached tab retains its own snapshot. Closing it also releases its page type.
+const types = new WeakMap();
+function tabPageType(route) {
+    let type = types.get(route);
+    if (!type) {
+        type = signal(undefined);
+        types.set(route, type);
+    }
+    return type;
+}
 
 class GeexPageLayout {
     title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
@@ -4230,14 +4247,15 @@ class GeexPageLayout {
     headerAction = contentChild("headerAction", ...(ngDevMode ? [{ debugName: "headerAction" }] : []));
     headerInfo = contentChild("headerInfo", ...(ngDevMode ? [{ debugName: "headerInfo" }] : []));
     headerTab = contentChild("headerTab", ...(ngDevMode ? [{ debugName: "headerTab" }] : []));
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageLayout, deps: [], target: i0.ɵɵFactoryTarget.Directive });
-    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "17.2.0", version: "20.3.0", type: GeexPageLayout, isStandalone: true, inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, parentUrl: { classPropertyName: "parentUrl", publicName: "parentUrl", isSignal: true, isRequired: false, transformFunction: null } }, queries: [{ propertyName: "headerTags", first: true, predicate: ["headerTags"], descendants: true, isSignal: true }, { propertyName: "headerAction", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }, { propertyName: "headerInfo", first: true, predicate: ["headerInfo"], descendants: true, isSignal: true }, { propertyName: "headerTab", first: true, predicate: ["headerTab"], descendants: true, isSignal: true }], ngImport: i0 });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexPageLayout, deps: [], target: i0.ɵɵFactoryTarget.Directive });
+    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "17.2.0", version: "20.3.26", type: GeexPageLayout, isStandalone: true, inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, parentUrl: { classPropertyName: "parentUrl", publicName: "parentUrl", isSignal: true, isRequired: false, transformFunction: null } }, queries: [{ propertyName: "headerTags", first: true, predicate: ["headerTags"], descendants: true, isSignal: true }, { propertyName: "headerAction", first: true, predicate: ["headerAction"], descendants: true, isSignal: true }, { propertyName: "headerInfo", first: true, predicate: ["headerInfo"], descendants: true, isSignal: true }, { propertyName: "headerTab", first: true, predicate: ["headerTab"], descendants: true, isSignal: true }], ngImport: i0 });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageLayout, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexPageLayout, decorators: [{
             type: Directive
-        }] });
+        }], propDecorators: { title: [{ type: i0.Input, args: [{ isSignal: true, alias: "title", required: true }] }], parentUrl: [{ type: i0.Input, args: [{ isSignal: true, alias: "parentUrl", required: false }] }], headerTags: [{ type: i0.ContentChild, args: ["headerTags", { isSignal: true }] }], headerAction: [{ type: i0.ContentChild, args: ["headerAction", { isSignal: true }] }], headerInfo: [{ type: i0.ContentChild, args: ["headerInfo", { isSignal: true }] }], headerTab: [{ type: i0.ContentChild, args: ["headerTab", { isSignal: true }] }] } });
 class GeexPageHeaderComponent {
     title = input.required(...(ngDevMode ? [{ debugName: "title" }] : []));
+    pageType = input(...(ngDevMode ? [undefined, { debugName: "pageType" }] : []));
     parentUrl = input(...(ngDevMode ? [undefined, { debugName: "parentUrl" }] : []));
     recordName = input(...(ngDevMode ? [undefined, { debugName: "recordName" }] : []));
     recordUrl = input(...(ngDevMode ? [undefined, { debugName: "recordUrl" }] : []));
@@ -4270,15 +4288,19 @@ class GeexPageHeaderComponent {
             const title = this.displayTitle();
             // A slow response from a detached page must not rename the active tab.
             this.router.navigationReload();
-            if (!title || !isRouteActive(this.router, this.route))
+            if (!isRouteActive(this.router, this.route))
+                return;
+            if (this.tabs)
+                tabPageType(this.route.snapshot).set(this.pageType());
+            if (!title)
                 return;
             this.titles.setTitle(title);
             if (this.tabs)
                 this.tabs.title = title;
         });
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageHeaderComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: GeexPageHeaderComponent, isStandalone: true, selector: "geex-page-header", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, parentUrl: { classPropertyName: "parentUrl", publicName: "parentUrl", isSignal: true, isRequired: false, transformFunction: null }, recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, tags: { classPropertyName: "tags", publicName: "tags", isSignal: true, isRequired: false, transformFunction: null }, action: { classPropertyName: "action", publicName: "action", isSignal: true, isRequired: false, transformFunction: null }, info: { classPropertyName: "info", publicName: "info", isSignal: true, isRequired: false, transformFunction: null }, tab: { classPropertyName: "tab", publicName: "tab", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, backDisabled: { classPropertyName: "backDisabled", publicName: "backDisabled", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back" }, ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexPageHeaderComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: GeexPageHeaderComponent, isStandalone: true, selector: "geex-page-header", inputs: { title: { classPropertyName: "title", publicName: "title", isSignal: true, isRequired: true, transformFunction: null }, pageType: { classPropertyName: "pageType", publicName: "pageType", isSignal: true, isRequired: false, transformFunction: null }, parentUrl: { classPropertyName: "parentUrl", publicName: "parentUrl", isSignal: true, isRequired: false, transformFunction: null }, recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, tags: { classPropertyName: "tags", publicName: "tags", isSignal: true, isRequired: false, transformFunction: null }, action: { classPropertyName: "action", publicName: "action", isSignal: true, isRequired: false, transformFunction: null }, info: { classPropertyName: "info", publicName: "info", isSignal: true, isRequired: false, transformFunction: null }, tab: { classPropertyName: "tab", publicName: "tab", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, backDisabled: { classPropertyName: "backDisabled", publicName: "backDisabled", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back" }, ngImport: i0, template: `
     <page-header class="geex-header" [title]="heading" [action]="action() || showBack() ? actions : null"
       [tab]="tab() ? tabs : null" [autoBreadcrumb]="false" [autoTitle]="false" [syncTitle]="false">
       @if (info()) {
@@ -4331,7 +4353,7 @@ class GeexPageHeaderComponent {
     <ng-template #tabs><div class="geex-page-tabs" data-geex-region="页头.Tab栏"><ng-container [ngTemplateOutlet]="tab()" /></div></ng-template>
   `, isInline: true, styles: ["geex-page-header{--bleed: var(--geex-header-bleed, 0px);display:block;margin:0 calc(-1 * var(--bleed)) var(--geex-panel-gap, 12px);border-bottom:1px solid var(--geex-line, #dfe5f1);background:#fff}geex-page-header .geex-header .page-header{margin:0;padding:var(--geex-header-padding, 8px) calc(var(--bleed) + var(--geex-card-inset, 16px) + 1px);border:0}geex-page-header .page-header__desc{margin:0}@media(min-width:961px)and (min-height:600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}@supports (animation-timeline: scroll(root)){@media(prefers-reduced-motion:no-preference){.alain-default__fixed geex-page-header{animation:geex-header-shadow linear both;animation-timeline:scroll(root);animation-range:0px 12px}}}}@keyframes geex-header-shadow{0%{box-shadow:none}to{box-shadow:0 3px 7px #1929570e,0 1px 1px #19295705}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .page-header__action .ant-btn{margin-bottom:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-actions .ant-btn-text:last-child{padding-inline-end:0}geex-page-header .geex-page-info{color:#475670;margin-top:var(--geex-header-gap, 6px);flex-wrap:wrap;column-gap:28px}geex-page-header .geex-page-info>span+span{position:relative}geex-page-header .geex-page-info>span+span:before{content:\"\";position:absolute;inset-inline-start:-14px;top:calc(50% - 5.5px);height:11px;border-inline-start:1px solid #d8dfed}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400;color:var(--geex-secondary, inherit)}geex-page-header .ant-breadcrumb-link,geex-page-header .ant-breadcrumb-link a:not(:hover,:focus){color:var(--geex-secondary, inherit)}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{color:#8c9bb4;opacity:.85;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0 0 -1px}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:5px 0 6px;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:22px}geex-page-header .geex-page-tabs .ant-tabs-ink-bar{height:3px;border-radius:3px 3px 0 0}geex-page-header .geex-page-tabs .ant-tabs-tab-active .ant-tabs-tab-btn{font-weight:600;text-shadow:none;color:var(--geex-link, inherit)}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:var(--geex-header-gap, 6px)}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media(max-width:640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: PageHeaderModule }, { kind: "component", type: i1.PageHeaderComponent, selector: "page-header", inputs: ["title", "titleSub", "loading", "wide", "home", "homeLink", "homeI18n", "autoBreadcrumb", "autoTitle", "syncTitle", "fixed", "fixedOffsetTop", "breadcrumb", "recursiveBreadcrumb", "logo", "action", "content", "extra", "tab"], exportAs: ["pageHeader"] }, { kind: "directive", type: RouterLink, selector: "[routerLink]", inputs: ["target", "queryParams", "fragment", "queryParamsHandling", "state", "info", "relativeTo", "preserveFragment", "skipLocationChange", "replaceUrl", "routerLink"] }, { kind: "ngmodule", type: NzBreadCrumbModule }, { kind: "component", type: i2.NzBreadCrumbComponent, selector: "nz-breadcrumb", inputs: ["nzAutoGenerate", "nzSeparator", "nzRouteLabel", "nzRouteLabelFn", "nzRouteFn"], exportAs: ["nzBreadcrumb"] }, { kind: "component", type: i2.NzBreadCrumbItemComponent, selector: "nz-breadcrumb-item", inputs: ["nzOverlay"], exportAs: ["nzBreadcrumbItem"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }], encapsulation: i0.ViewEncapsulation.None });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexPageHeaderComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexPageHeaderComponent, decorators: [{
             type: Component,
             args: [{ selector: "geex-page-header", standalone: true, imports: [NgTemplateOutlet, PageHeaderModule, RouterLink, NzBreadCrumbModule, NzButtonModule, NzIconModule], encapsulation: ViewEncapsulation.None, template: `
     <page-header class="geex-header" [title]="heading" [action]="action() || showBack() ? actions : null"
@@ -4385,7 +4407,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
     </ng-template>
     <ng-template #tabs><div class="geex-page-tabs" data-geex-region="页头.Tab栏"><ng-container [ngTemplateOutlet]="tab()" /></div></ng-template>
   `, styles: ["geex-page-header{--bleed: var(--geex-header-bleed, 0px);display:block;margin:0 calc(-1 * var(--bleed)) var(--geex-panel-gap, 12px);border-bottom:1px solid var(--geex-line, #dfe5f1);background:#fff}geex-page-header .geex-header .page-header{margin:0;padding:var(--geex-header-padding, 8px) calc(var(--bleed) + var(--geex-card-inset, 16px) + 1px);border:0}geex-page-header .page-header__desc{margin:0}@media(min-width:961px)and (min-height:600px){geex-page-header{position:sticky;top:var(--geex-sticky-top, auto);z-index:5}@supports (animation-timeline: scroll(root)){@media(prefers-reduced-motion:no-preference){.alain-default__fixed geex-page-header{animation:geex-header-shadow linear both;animation-timeline:scroll(root);animation-range:0px 12px}}}}@keyframes geex-header-shadow{0%{box-shadow:none}to{box-shadow:0 3px 7px #1929570e,0 1px 1px #19295705}}geex-page-header .geex-header .page-header:has(.geex-page-tabs){padding-bottom:0}geex-page-header .page-header__main,geex-page-header .page-header__title,geex-page-header .page-header__desc{min-width:0}geex-page-header .page-header__row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}geex-page-header .page-header__title{flex:1 1 260px;margin:0;font-size:18px;line-height:28px}geex-page-header .page-header__action{flex:0 1 auto;margin:0 0 0 auto;min-width:0}geex-page-header .page-header__action .ant-btn{margin-bottom:0}geex-page-header .geex-page-heading,geex-page-header .geex-page-actions,geex-page-header .geex-page-info{display:flex;align-items:center;gap:6px 8px}geex-page-header .geex-page-actions{flex-wrap:wrap;justify-content:flex-end}geex-page-header .geex-page-actions .ant-btn-text:last-child{padding-inline-end:0}geex-page-header .geex-page-info{color:#475670;margin-top:var(--geex-header-gap, 6px);flex-wrap:wrap;column-gap:28px}geex-page-header .geex-page-info>span+span{position:relative}geex-page-header .geex-page-info>span+span:before{content:\"\";position:absolute;inset-inline-start:-14px;top:calc(50% - 5.5px);height:11px;border-inline-start:1px solid #d8dfed}geex-page-header .geex-page-heading .ant-breadcrumb{margin:0;font-size:12px;font-weight:400;color:var(--geex-secondary, inherit)}geex-page-header .ant-breadcrumb-link,geex-page-header .ant-breadcrumb-link a:not(:hover,:focus){color:var(--geex-secondary, inherit)}geex-page-header .geex-page-heading .ant-breadcrumb ol{flex-wrap:nowrap;white-space:nowrap}geex-page-header .geex-page-title a:not(:hover):not(:focus){color:inherit}geex-page-header .geex-path-separator{color:#8c9bb4;opacity:.85;font-size:10px}geex-page-header .geex-page-title{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:3em;font-weight:600}geex-page-header .geex-page-tabs{margin:4px 0 0}geex-page-header .geex-page-tabs .ant-tabs{margin:0}geex-page-header .geex-page-tabs .ant-tabs-nav{margin:0 0 -1px}geex-page-header .geex-page-tabs .ant-tabs-nav .ant-tabs-tab{padding:5px 0 6px;line-height:20px;font-size:12px}geex-page-header .geex-page-tabs .ant-tabs-tab+.ant-tabs-tab{margin-inline-start:22px}geex-page-header .geex-page-tabs .ant-tabs-ink-bar{height:3px;border-radius:3px 3px 0 0}geex-page-header .geex-page-tabs .ant-tabs-tab-active .ant-tabs-tab-btn{font-weight:600;text-shadow:none;color:var(--geex-link, inherit)}geex-page-header .geex-page-tabs .ant-tabs-nav:before{border:0}geex-page-header .geex-page-tabs .ant-tabs-tab-btn{padding:0;line-height:inherit}geex-page-header .geex-page-tabs .ant-tabs-content-holder{display:none}geex-page-header .geex-page-filters:not(:empty){margin-top:var(--geex-header-gap, 6px)}geex-page-header .geex-page-filters .ant-form-inline{gap:8px 12px;align-items:center}geex-page-header .geex-page-filters .ant-form-inline .ant-form-item{margin:0}geex-page-header .geex-page-filters .ant-form-item-control-input{min-height:28px}geex-page-header .geex-page-filters .ant-form-item-label>label{height:28px}geex-page-header .geex-page-filters .ant-form-item-control{align-self:center}@media(max-width:640px){geex-page-header .geex-page-heading{flex-wrap:wrap}geex-page-header .geex-header .page-header__title{flex-basis:180px}geex-page-header .geex-page-filters .ant-form-item{min-width:0;max-width:100%}geex-page-header .geex-page-heading .ant-breadcrumb{max-width:calc(100% - 20px);overflow:auto}}\n"] }]
-        }], ctorParameters: () => [] });
+        }], ctorParameters: () => [], propDecorators: { title: [{ type: i0.Input, args: [{ isSignal: true, alias: "title", required: true }] }], pageType: [{ type: i0.Input, args: [{ isSignal: true, alias: "pageType", required: false }] }], parentUrl: [{ type: i0.Input, args: [{ isSignal: true, alias: "parentUrl", required: false }] }], recordName: [{ type: i0.Input, args: [{ isSignal: true, alias: "recordName", required: false }] }], recordUrl: [{ type: i0.Input, args: [{ isSignal: true, alias: "recordUrl", required: false }] }], tags: [{ type: i0.Input, args: [{ isSignal: true, alias: "tags", required: false }] }], action: [{ type: i0.Input, args: [{ isSignal: true, alias: "action", required: false }] }], info: [{ type: i0.Input, args: [{ isSignal: true, alias: "info", required: false }] }], tab: [{ type: i0.Input, args: [{ isSignal: true, alias: "tab", required: false }] }], showBack: [{ type: i0.Input, args: [{ isSignal: true, alias: "showBack", required: false }] }], backDisabled: [{ type: i0.Input, args: [{ isSignal: true, alias: "backDisabled", required: false }] }], backText: [{ type: i0.Input, args: [{ isSignal: true, alias: "backText", required: false }] }], back: [{ type: i0.Output, args: ["back"] }] } });
 
 /** Reserve space once on hosts without live resize notifications. */
 function observeBlockSize(element, apply) {
@@ -4475,9 +4497,10 @@ class EditPageLayoutComponent extends GeexPageLayout {
             });
         });
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, form: { classPropertyName: "form", publicName: "form", isSignal: true, isRequired: true, transformFunction: null }, saveAction: { classPropertyName: "saveAction", publicName: "saveAction", isSignal: true, isRequired: true, transformFunction: null }, busy: { classPropertyName: "busy", publicName: "busy", isSignal: true, isRequired: false, transformFunction: null }, conflict: { classPropertyName: "conflict", publicName: "conflict", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", saved: "saved" }, viewQueries: [{ propertyName: "footer", first: true, predicate: ["footer"], descendants: true, read: ElementRef, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: EditPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: EditPageLayoutComponent, isStandalone: true, selector: "edit-page-layout", inputs: { recordName: { classPropertyName: "recordName", publicName: "recordName", isSignal: true, isRequired: false, transformFunction: null }, recordUrl: { classPropertyName: "recordUrl", publicName: "recordUrl", isSignal: true, isRequired: false, transformFunction: null }, showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, form: { classPropertyName: "form", publicName: "form", isSignal: true, isRequired: true, transformFunction: null }, saveAction: { classPropertyName: "saveAction", publicName: "saveAction", isSignal: true, isRequired: true, transformFunction: null }, busy: { classPropertyName: "busy", publicName: "busy", isSignal: true, isRequired: false, transformFunction: null }, conflict: { classPropertyName: "conflict", publicName: "conflict", isSignal: true, isRequired: false, transformFunction: null }, disabled: { classPropertyName: "disabled", publicName: "disabled", isSignal: true, isRequired: false, transformFunction: null }, disabledHint: { classPropertyName: "disabledHint", publicName: "disabledHint", isSignal: true, isRequired: false, transformFunction: null }, showSave: { classPropertyName: "showSave", publicName: "showSave", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null }, saveText: { classPropertyName: "saveText", publicName: "saveText", isSignal: true, isRequired: false, transformFunction: null }, fixedActions: { classPropertyName: "fixedActions", publicName: "fixedActions", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back", saved: "saved" }, viewQueries: [{ propertyName: "footer", first: true, predicate: ["footer"], descendants: true, read: ElementRef, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
     <geex-page-header [attr.inert]="saving() ? '' : null" [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [pageType]="recordName() === null ? 'create' : 'edit'"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
       [backText]="backText() ?? labels?.back" (back)="back.emit()" />
     <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域">
@@ -4518,12 +4541,13 @@ class EditPageLayoutComponent extends GeexPageLayout {
         }
       </div>
     </ng-template>
-  `, isInline: true, styles: ["edit-page-layout{display:block}edit-page-layout .geex-edit-actions,edit-page-layout .geex-edit-extra,edit-page-layout .geex-edit-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px}edit-page-layout .geex-edit-actions{--divider-spacing: 10px;flex-wrap:wrap;column-gap:calc(2 * var(--divider-spacing));overflow:clip;overflow-clip-margin:4px}edit-page-layout .geex-edit-extra{position:relative;flex-wrap:wrap}edit-page-layout .geex-edit-extra:has(+.geex-edit-buttons):after{content:\"\";position:absolute;inset-inline-end:calc(-1 * var(--divider-spacing));block-size:1em;border-inline-start:1px solid currentColor;opacity:.22;pointer-events:none}edit-page-layout>nz-card .geex-edit-actions{margin-top:12px}edit-page-layout .geex-edit-extra:empty,edit-page-layout .geex-edit-actions:has(>.geex-edit-extra:only-child:empty),edit-page-layout>footer-toolbar:has(.geex-edit-extra:only-child:empty){display:none}edit-page-layout>footer-toolbar.footer-toolbar{align-items:center;height:auto;min-height:48px;padding-inline:var(--geex-edge, 12px);border-top:1px solid var(--geex-line, #e3e8f2);box-shadow:none;padding-block:8px calc(8px + env(safe-area-inset-bottom));line-height:normal}edit-page-layout .footer-toolbar__right{min-width:0}edit-page-layout .geex-edit-buttons .ant-btn{min-width:72px}.footer-toolbar__body .alain-default__content:has(edit-page-layout>footer-toolbar){margin-bottom:0}.alain-default__collapsed .alain-default__content:has(edit-page-layout>footer-toolbar){transform:none}.alain-default__collapsed edit-page-layout .footer-toolbar__left{margin-left:0}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i1$2.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i3.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i5.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzSpinModule }, { kind: "component", type: i7.NzSpinComponent, selector: "nz-spin", inputs: ["nzIndicator", "nzSize", "nzTip", "nzDelay", "nzSimple", "nzSpinning"], exportAs: ["nzSpin"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
+  `, isInline: true, styles: ["edit-page-layout{display:block}edit-page-layout .geex-edit-actions,edit-page-layout .geex-edit-extra,edit-page-layout .geex-edit-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px}edit-page-layout .geex-edit-actions{--divider-spacing: 10px;flex-wrap:wrap;column-gap:calc(2 * var(--divider-spacing));overflow:clip;overflow-clip-margin:4px}edit-page-layout .geex-edit-extra{position:relative;flex-wrap:wrap}edit-page-layout .geex-edit-extra:has(+.geex-edit-buttons):after{content:\"\";position:absolute;inset-inline-end:calc(-1 * var(--divider-spacing));block-size:1em;border-inline-start:1px solid currentColor;opacity:.22;pointer-events:none}edit-page-layout>nz-card .geex-edit-actions{margin-top:12px}edit-page-layout .geex-edit-extra:empty,edit-page-layout .geex-edit-actions:has(>.geex-edit-extra:only-child:empty),edit-page-layout>footer-toolbar:has(.geex-edit-extra:only-child:empty){display:none}edit-page-layout>footer-toolbar.footer-toolbar{align-items:center;height:auto;min-height:48px;padding-inline:var(--geex-edge, 12px);border-top:1px solid var(--geex-line, #e3e8f2);box-shadow:none;padding-block:8px calc(8px + env(safe-area-inset-bottom));line-height:normal}edit-page-layout .footer-toolbar__right{min-width:0}edit-page-layout .geex-edit-buttons .ant-btn{min-width:72px}.footer-toolbar__body .alain-default__content:has(edit-page-layout>footer-toolbar){margin-bottom:0}.alain-default__collapsed .alain-default__content:has(edit-page-layout>footer-toolbar){transform:none}.alain-default__collapsed edit-page-layout .footer-toolbar__left{margin-left:0}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "pageType", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: FooterToolbarModule }, { kind: "component", type: i1$2.FooterToolbarComponent, selector: "footer-toolbar", inputs: ["errorCollect", "extra"], exportAs: ["footerToolbar"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i3.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i5.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzSpinModule }, { kind: "component", type: i7.NzSpinComponent, selector: "nz-spin", inputs: ["nzIndicator", "nzSize", "nzTip", "nzDelay", "nzSimple", "nzSpinning"], exportAs: ["nzSpin"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditPageLayoutComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: EditPageLayoutComponent, decorators: [{
             type: Component,
             args: [{ selector: "edit-page-layout", standalone: true, imports: [NgTemplateOutlet, GeexPageHeaderComponent, FooterToolbarModule, NzButtonModule, NzCardModule, NzIconModule, NzSpinModule, NzToolTipModule], encapsulation: ViewEncapsulation.None, template: `
     <geex-page-header [attr.inert]="saving() ? '' : null" [title]="title()" [parentUrl]="parentUrl()" [recordName]="recordName()" [recordUrl]="recordUrl()" [tags]="headerTags()" [info]="headerInfo()"
+      [pageType]="recordName() === null ? 'create' : 'edit'"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backDisabled]="saving()"
       [backText]="backText() ?? labels?.back" (back)="back.emit()" />
     <nz-card nzSize="small" [nzLoading]="loading()" data-geex-region="页体.主要内容区域">
@@ -4565,7 +4589,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       </div>
     </ng-template>
   `, styles: ["edit-page-layout{display:block}edit-page-layout .geex-edit-actions,edit-page-layout .geex-edit-extra,edit-page-layout .geex-edit-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px}edit-page-layout .geex-edit-actions{--divider-spacing: 10px;flex-wrap:wrap;column-gap:calc(2 * var(--divider-spacing));overflow:clip;overflow-clip-margin:4px}edit-page-layout .geex-edit-extra{position:relative;flex-wrap:wrap}edit-page-layout .geex-edit-extra:has(+.geex-edit-buttons):after{content:\"\";position:absolute;inset-inline-end:calc(-1 * var(--divider-spacing));block-size:1em;border-inline-start:1px solid currentColor;opacity:.22;pointer-events:none}edit-page-layout>nz-card .geex-edit-actions{margin-top:12px}edit-page-layout .geex-edit-extra:empty,edit-page-layout .geex-edit-actions:has(>.geex-edit-extra:only-child:empty),edit-page-layout>footer-toolbar:has(.geex-edit-extra:only-child:empty){display:none}edit-page-layout>footer-toolbar.footer-toolbar{align-items:center;height:auto;min-height:48px;padding-inline:var(--geex-edge, 12px);border-top:1px solid var(--geex-line, #e3e8f2);box-shadow:none;padding-block:8px calc(8px + env(safe-area-inset-bottom));line-height:normal}edit-page-layout .footer-toolbar__right{min-width:0}edit-page-layout .geex-edit-buttons .ant-btn{min-width:72px}.footer-toolbar__body .alain-default__content:has(edit-page-layout>footer-toolbar){margin-bottom:0}.alain-default__collapsed .alain-default__content:has(edit-page-layout>footer-toolbar){transform:none}.alain-default__collapsed edit-page-layout .footer-toolbar__left{margin-left:0}\n"] }]
-        }], ctorParameters: () => [] });
+        }], ctorParameters: () => [], propDecorators: { recordName: [{ type: i0.Input, args: [{ isSignal: true, alias: "recordName", required: false }] }], recordUrl: [{ type: i0.Input, args: [{ isSignal: true, alias: "recordUrl", required: false }] }], showBack: [{ type: i0.Input, args: [{ isSignal: true, alias: "showBack", required: false }] }], loading: [{ type: i0.Input, args: [{ isSignal: true, alias: "loading", required: false }] }], form: [{ type: i0.Input, args: [{ isSignal: true, alias: "form", required: true }] }], saveAction: [{ type: i0.Input, args: [{ isSignal: true, alias: "saveAction", required: true }] }], busy: [{ type: i0.Input, args: [{ isSignal: true, alias: "busy", required: false }] }], conflict: [{ type: i0.Input, args: [{ isSignal: true, alias: "conflict", required: false }] }], disabled: [{ type: i0.Input, args: [{ isSignal: true, alias: "disabled", required: false }] }], disabledHint: [{ type: i0.Input, args: [{ isSignal: true, alias: "disabledHint", required: false }] }], showSave: [{ type: i0.Input, args: [{ isSignal: true, alias: "showSave", required: false }] }], backText: [{ type: i0.Input, args: [{ isSignal: true, alias: "backText", required: false }] }], saveText: [{ type: i0.Input, args: [{ isSignal: true, alias: "saveText", required: false }] }], fixedActions: [{ type: i0.Input, args: [{ isSignal: true, alias: "fixedActions", required: false }] }], back: [{ type: i0.Output, args: ["back"] }], saved: [{ type: i0.Output, args: ["saved"] }], footer: [{ type: i0.ViewChild, args: ["footer", { ...{ read: (ElementRef) }, isSignal: true }] }] } });
 
 class RoutedEditComponent extends RoutedComponent {
     editConflict = new GeexEditConflict();
@@ -4767,13 +4791,13 @@ class RoutedEditComponent extends RoutedComponent {
         }
         await this.close(true);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: RoutedEditComponent, isStandalone: true, selector: "ng-component", viewQueries: [{ propertyName: "layout", first: true, predicate: EditPageLayoutComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: "", isInline: true });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedEditComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.26", type: RoutedEditComponent, isStandalone: true, selector: "ng-component", viewQueries: [{ propertyName: "layout", first: true, predicate: EditPageLayoutComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: "", isInline: true });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: RoutedEditComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: RoutedEditComponent, decorators: [{
             type: Component,
             args: [{ template: "", standalone: true }]
-        }], ctorParameters: () => [] });
+        }], ctorParameters: () => [], propDecorators: { layout: [{ type: i0.ViewChild, args: [i0.forwardRef(() => EditPageLayoutComponent), { isSignal: true }] }] } });
 
 /**
  * Base for components opened inside nz-modal.
@@ -4885,17 +4909,17 @@ class GeexFieldTextDirective {
             field.widget?.detectChanges(true);
         }
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexFieldTextDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
-    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "17.1.0", version: "20.3.0", type: GeexFieldTextDirective, isStandalone: true, selector: "sf[geexFieldText]", inputs: { geexFieldText: { classPropertyName: "geexFieldText", publicName: "geexFieldText", isSignal: true, isRequired: true, transformFunction: null } }, providers: [{ provide: ALAIN_I18N_TOKEN, useFactory: formLocale }], ngImport: i0 });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexFieldTextDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
+    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "17.1.0", version: "20.3.26", type: GeexFieldTextDirective, isStandalone: true, selector: "sf[geexFieldText]", inputs: { geexFieldText: { classPropertyName: "geexFieldText", publicName: "geexFieldText", isSignal: true, isRequired: true, transformFunction: null } }, providers: [{ provide: ALAIN_I18N_TOKEN, useFactory: formLocale }], ngImport: i0 });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexFieldTextDirective, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexFieldTextDirective, decorators: [{
             type: Directive,
             args: [{
                     standalone: true,
                     selector: "sf[geexFieldText]",
                     providers: [{ provide: ALAIN_I18N_TOKEN, useFactory: formLocale }],
                 }]
-        }] });
+        }], propDecorators: { geexFieldText: [{ type: i0.Input, args: [{ isSignal: true, alias: "geexFieldText", required: true }] }] } });
 
 class TreeTableComponentBase {
     mapOfExpandedData = {};
@@ -4947,10 +4971,10 @@ class TreeTableComponentBase {
             array.push(node);
         }
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: TreeTableComponentBase, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.0", type: TreeTableComponentBase, isStandalone: true, selector: "ng-component", ngImport: i0, template: "", isInline: true });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: TreeTableComponentBase, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.26", type: TreeTableComponentBase, isStandalone: true, selector: "ng-component", ngImport: i0, template: "", isInline: true });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: TreeTableComponentBase, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: TreeTableComponentBase, decorators: [{
             type: Component,
             args: [{
                     template: "",
@@ -5003,10 +5027,10 @@ class GeexRouter extends Router {
         }
         return super.createUrlTree(commands, navigationExtras);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexRouter, deps: [{ token: i0.Injector }], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexRouter });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexRouter, deps: [{ token: i0.Injector }], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexRouter });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexRouter, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexRouter, decorators: [{
             type: Injectable
         }], ctorParameters: () => [{ type: i0.Injector }] });
 
@@ -5049,10 +5073,10 @@ class GeexReuseTabStrategy extends ReuseTabStrategy {
     shouldAttach(route) {
         return isTabPage(route) && super.shouldAttach(route);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexReuseTabStrategy, deps: null, target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexReuseTabStrategy });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexReuseTabStrategy, deps: null, target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexReuseTabStrategy });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexReuseTabStrategy, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexReuseTabStrategy, decorators: [{
             type: Injectable
         }] });
 
@@ -5176,10 +5200,10 @@ class GeexReuseTabService extends ReuseTabService {
             super.close(previous.url, true);
         this.refresh();
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexReuseTabService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
-    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexReuseTabService });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexReuseTabService, deps: [], target: i0.ɵɵFactoryTarget.Injectable });
+    static ɵprov = i0.ɵɵngDeclareInjectable({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexReuseTabService });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexReuseTabService, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexReuseTabService, decorators: [{
             type: Injectable
         }], ctorParameters: () => [] });
 
@@ -5243,9 +5267,12 @@ function inspectPageRegions(doc) {
     };
 }
 
+function iconName(value) {
+    return typeof value === "string" ? value.trim() || undefined : undefined;
+}
 class GeexTabMenuDirective {
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabMenuDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
-    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.0", type: GeexTabMenuDirective, isStandalone: true, selector: "layout-default-nav[geexTabMenu]", providers: [{ provide: Router, useFactory: () => {
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabMenuDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
+    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.26", type: GeexTabMenuDirective, isStandalone: true, selector: "layout-default-nav[geexTabMenu]", providers: [{ provide: Router, useFactory: () => {
                     const router = inject(Router, { skipSelf: true });
                     const tabs = inject(GeexTabService);
                     return new Proxy(router, { get(target, property) {
@@ -5256,7 +5283,7 @@ class GeexTabMenuDirective {
                         } });
                 } }], ngImport: i0 });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabMenuDirective, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabMenuDirective, decorators: [{
             type: Directive,
             args: [{
                     selector: "layout-default-nav[geexTabMenu]",
@@ -5291,18 +5318,28 @@ class GeexTabsDirective {
             inject(DestroyRef).onDestroy(dispose);
         }
     }
-    icon(item) {
+    route(item) {
         const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
-        const pageIcon = snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
-        if (pageIcon !== undefined)
-            return typeof pageIcon === "string" ? pageIcon.trim() || undefined : undefined;
+        return snapshot && this.reuse.getTruthRoute(snapshot);
+    }
+    prefixIcon(item) {
+        const prefixIcon = this.route(item)?.data["prefixIcon"];
+        if (prefixIcon !== undefined)
+            return iconName(prefixIcon);
         this.menuChanges();
-        const path = this.policy.menuPath(item.url);
+        const path = this.policy.menuPath(item.url, true);
         const icon = path.at(-1)?.icon ?? path.at(-2)?.icon;
-        if (typeof icon === "object" && icon?.type === "icon" && typeof icon.value === "string") {
-            return icon.value.trim() || undefined;
-        }
-        return undefined;
+        return typeof icon === "object" && icon?.type === "icon" ? iconName(icon.value) : undefined;
+    }
+    suffixIcon(item) {
+        const route = this.route(item);
+        if (!route)
+            return undefined;
+        const suffixIcon = route.data["suffixIcon"];
+        if (suffixIcon !== undefined)
+            return iconName(suffixIcon);
+        const type = tabPageType(route)();
+        return type && pageTypeIcons[type];
     }
     ngOnInit() {
         this.originalClose = this.host.canClose;
@@ -5340,10 +5377,10 @@ class GeexTabsDirective {
         this.host.contextMenuChange = this.originalContextMenu;
         this.host._to = this.originalTo;
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabsDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
-    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.0", type: GeexTabsDirective, isStandalone: true, selector: "reuse-tab[geexTabs]", exportAs: ["geexTabs"], ngImport: i0 });
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabsDirective, deps: [], target: i0.ɵɵFactoryTarget.Directive });
+    static ɵdir = i0.ɵɵngDeclareDirective({ minVersion: "14.0.0", version: "20.3.26", type: GeexTabsDirective, isStandalone: true, selector: "reuse-tab[geexTabs]", exportAs: ["geexTabs"], ngImport: i0 });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexTabsDirective, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexTabsDirective, decorators: [{
             type: Directive,
             args: [{ selector: "reuse-tab[geexTabs]", exportAs: "geexTabs", standalone: true }]
         }], ctorParameters: () => [] });
@@ -5645,9 +5682,9 @@ class ListPageLayoutComponent extends GeexPageLayout {
             });
         });
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selection: { classPropertyName: "selection", publicName: "selection", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, page: { classPropertyName: "page", publicName: "page", isSignal: true, isRequired: false, transformFunction: null }, scroll: { classPropertyName: "scroll", publicName: "scroll", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "projected", first: true, predicate: STComponent, descendants: true, isSignal: true }], viewQueries: [{ propertyName: "builtIn", first: true, predicate: STComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ListPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.26", type: ListPageLayoutComponent, isStandalone: true, selector: "list-page-layout", inputs: { loading: { classPropertyName: "loading", publicName: "loading", isSignal: true, isRequired: false, transformFunction: null }, total: { classPropertyName: "total", publicName: "total", isSignal: true, isRequired: false, transformFunction: null }, data: { classPropertyName: "data", publicName: "data", isSignal: true, isRequired: false, transformFunction: null }, columns: { classPropertyName: "columns", publicName: "columns", isSignal: true, isRequired: false, transformFunction: null }, pi: { classPropertyName: "pi", publicName: "pi", isSignal: true, isRequired: false, transformFunction: null }, ps: { classPropertyName: "ps", publicName: "ps", isSignal: true, isRequired: false, transformFunction: null }, selection: { classPropertyName: "selection", publicName: "selection", isSignal: true, isRequired: false, transformFunction: null }, multiSort: { classPropertyName: "multiSort", publicName: "multiSort", isSignal: true, isRequired: false, transformFunction: null }, page: { classPropertyName: "page", publicName: "page", isSignal: true, isRequired: false, transformFunction: null }, scroll: { classPropertyName: "scroll", publicName: "scroll", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { tableChange: "tableChange", refresh: "refresh" }, queries: [{ propertyName: "projected", first: true, predicate: STComponent, descendants: true, isSignal: true }], viewQueries: [{ propertyName: "builtIn", first: true, predicate: STComponent, descendants: true, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
+    <geex-page-header pageType="list" [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
       [tab]="headerTab()" [info]="headerInfo()">
       <div class="geex-page-filters" data-geex-region="页头.筛选栏"><ng-content select="[filters]" /></div>
     </geex-page-header>
@@ -5706,12 +5743,12 @@ class ListPageLayoutComponent extends GeexPageLayout {
       </nz-card>
       <ng-content select="[listExtra]" />
     </section>
-  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row){display:flex}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row)>:is(th,td){flex:none;width:max-content!important;min-width:max-content;max-width:none;white-space:nowrap}list-page-layout .ant-table-thead th.ant-table-column-has-sorters{transition-property:background-color}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$3.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$2.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i5.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
+  `, isInline: true, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row){display:flex}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row)>:is(th,td){flex:none;width:max-content!important;min-width:max-content;max-width:none;white-space:nowrap}list-page-layout .ant-table-thead th.ant-table-column-has-sorters{transition-property:background-color}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "pageType", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }, { kind: "ngmodule", type: STModule }, { kind: "component", type: i1$3.STComponent, selector: "st", inputs: ["req", "res", "page", "data", "delay", "columns", "contextmenu", "ps", "pi", "total", "loading", "loadingDelay", "loadingIndicator", "bordered", "size", "scroll", "drag", "singleSort", "multiSort", "rowClassName", "clickRowClassName", "widthMode", "widthConfig", "resizable", "header", "showHeader", "footer", "bodyHeader", "body", "expandRowByClick", "expandAccordion", "expand", "expandIcon", "noResult", "responsive", "responsiveHideHeaderFooter", "virtualScroll", "virtualItemSize", "virtualMaxBufferPx", "virtualMinBufferPx", "customRequest", "virtualForTrackBy", "trackBy"], outputs: ["error", "change"], exportAs: ["st"] }, { kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$2.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzCardModule }, { kind: "component", type: i5.NzCardComponent, selector: "nz-card", inputs: ["nzBordered", "nzLoading", "nzHoverable", "nzBodyStyle", "nzCover", "nzActions", "nzType", "nzSize", "nzTitle", "nzExtra"], exportAs: ["nzCard"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }], encapsulation: i0.ViewEncapsulation.None });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ListPageLayoutComponent, decorators: [{
             type: Component,
             args: [{ selector: "list-page-layout", standalone: true, imports: [GeexPageHeaderComponent, STModule, NzAlertModule, NzCardModule, NzButtonModule, NzIconModule, NzToolTipModule], encapsulation: ViewEncapsulation.None, template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
+    <geex-page-header pageType="list" [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
       [tab]="headerTab()" [info]="headerInfo()">
       <div class="geex-page-filters" data-geex-region="页头.筛选栏"><ng-content select="[filters]" /></div>
     </geex-page-header>
@@ -5771,15 +5808,15 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       <ng-content select="[listExtra]" />
     </section>
   `, styles: ["list-page-layout{display:block;min-width:0;--geex-card-inset: 12px}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row){display:flex}list-page-layout st.geex-measure-columns :is(.ant-table-thead>tr,.ant-table-tbody>tr.ant-table-row)>:is(th,td){flex:none;width:max-content!important;min-width:max-content;max-width:none;white-space:nowrap}list-page-layout .ant-table-thead th.ant-table-column-has-sorters{transition-property:background-color}list-page-layout th.text-center .ant-table-column-sorters{display:grid;grid-template-columns:1fr auto 1fr}list-page-layout th.text-center .ant-table-column-title{grid-column:2}list-page-layout th.text-center .ant-table-column-sorter{justify-self:end}list-page-layout .geex-list-panel.ant-card>.ant-card-body{padding:9px var(--geex-card-inset) 6px;container-type:inline-size}list-page-layout .ant-table-tbody>tr>td.text-truncate st-td>span[title]>br{display:none}list-page-layout .ant-table-pagination>ul{display:flex;flex-wrap:wrap;align-items:center;justify-content:inherit;max-width:100%;row-gap:4px}@container (width < 420px){list-page-layout .ant-table-pagination .ant-pagination-total-text{flex-basis:100%;margin-inline-end:0;text-align:end}}@container (width < 900px){list-page-layout .ant-table-cell-fix-right{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-right-first:after{display:none}}@container (width < 680px){list-page-layout .ant-table-cell-fix-left{position:relative!important;inset:auto!important;z-index:auto}list-page-layout .ant-table-cell-fix-left-last:after{display:none}}list-page-layout .toolbar{display:block;margin-bottom:8px}list-page-layout .toolbar .ant-alert{padding:3px 9px;min-height:32px}list-page-layout .toolbar .selection-group,list-page-layout .toolbar .selection,list-page-layout .toolbar .table-actions,list-page-layout .toolbar .selected-actions{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap}list-page-layout .toolbar .selection{white-space:nowrap;column-gap:8px;font-variant-numeric:tabular-nums}list-page-layout .toolbar .selection button{padding-inline:3px}list-page-layout .toolbar .selected-actions:empty{display:none}list-page-layout .toolbar .selected-actions[inert]>:not(:disabled){opacity:.5}list-page-layout .toolbar .ant-alert-action{margin-inline-start:auto}@media(max-width:767px){list-page-layout st.st__width-strict .ant-table-content>table{table-layout:fixed!important}list-page-layout .toolbar .ant-alert{flex-wrap:wrap;gap:4px}list-page-layout .toolbar .ant-alert-content{flex:1 1 min-content}}\n"] }]
-        }], ctorParameters: () => [] });
+        }], ctorParameters: () => [], propDecorators: { loading: [{ type: i0.Input, args: [{ isSignal: true, alias: "loading", required: false }] }], total: [{ type: i0.Input, args: [{ isSignal: true, alias: "total", required: false }] }], data: [{ type: i0.Input, args: [{ isSignal: true, alias: "data", required: false }] }], columns: [{ type: i0.Input, args: [{ isSignal: true, alias: "columns", required: false }] }], pi: [{ type: i0.Input, args: [{ isSignal: true, alias: "pi", required: false }] }], ps: [{ type: i0.Input, args: [{ isSignal: true, alias: "ps", required: false }] }], selection: [{ type: i0.Input, args: [{ isSignal: true, alias: "selection", required: false }] }], multiSort: [{ type: i0.Input, args: [{ isSignal: true, alias: "multiSort", required: false }] }], builtIn: [{ type: i0.ViewChild, args: [i0.forwardRef(() => STComponent), { isSignal: true }] }], projected: [{ type: i0.ContentChild, args: [i0.forwardRef(() => STComponent), { isSignal: true }] }], page: [{ type: i0.Input, args: [{ isSignal: true, alias: "page", required: false }] }], scroll: [{ type: i0.Input, args: [{ isSignal: true, alias: "scroll", required: false }] }], tableChange: [{ type: i0.Output, args: ["tableChange"] }], refresh: [{ type: i0.Output, args: ["refresh"] }] } });
 
 class EditLoadErrorComponent {
     labels = inject(GEEX_I18N).Geex;
     showBack = input(true, ...(ngDevMode ? [{ debugName: "showBack" }] : []));
     retry = output();
     back = output();
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditLoadErrorComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: EditLoadErrorComponent, isStandalone: true, selector: "geex-edit-load-error", inputs: { showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { retry: "retry", back: "back" }, ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: EditLoadErrorComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: EditLoadErrorComponent, isStandalone: true, selector: "geex-edit-load-error", inputs: { showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { retry: "retry", back: "back" }, ngImport: i0, template: `
     <nz-alert nzType="warning" nzShowIcon [nzMessage]="labels.editLoadFailed" [nzAction]="actions" />
     <ng-template #actions>
       <button type="button" nz-button nzType="link" (click)="retry.emit()">{{ labels.refresh }}</button>
@@ -5789,7 +5826,7 @@ class EditLoadErrorComponent {
     </ng-template>
   `, isInline: true, dependencies: [{ kind: "ngmodule", type: NzAlertModule }, { kind: "component", type: i2$2.NzAlertComponent, selector: "nz-alert", inputs: ["nzAction", "nzCloseText", "nzIconType", "nzMessage", "nzDescription", "nzType", "nzCloseable", "nzShowIcon", "nzBanner", "nzNoAnimation", "nzIcon"], outputs: ["nzOnClose"], exportAs: ["nzAlert"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: EditLoadErrorComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: EditLoadErrorComponent, decorators: [{
             type: Component,
             args: [{
                     selector: "geex-edit-load-error",
@@ -5805,14 +5842,14 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
     </ng-template>
   `,
                 }]
-        }] });
+        }], propDecorators: { showBack: [{ type: i0.Input, args: [{ isSignal: true, alias: "showBack", required: false }] }], retry: [{ type: i0.Output, args: ["retry"] }], back: [{ type: i0.Output, args: ["back"] }] } });
 
 class GeexExceptionPageComponent {
     illustration = input.required(...(ngDevMode ? [{ debugName: "illustration" }] : []));
     heading = input.required(...(ngDevMode ? [{ debugName: "heading" }] : []));
     description = input.required(...(ngDevMode ? [{ debugName: "description" }] : []));
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexExceptionPageComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.1.0", version: "20.3.0", type: GeexExceptionPageComponent, isStandalone: true, selector: "geex-exception-page", inputs: { illustration: { classPropertyName: "illustration", publicName: "illustration", isSignal: true, isRequired: true, transformFunction: null }, heading: { classPropertyName: "heading", publicName: "heading", isSignal: true, isRequired: true, transformFunction: null }, description: { classPropertyName: "description", publicName: "description", isSignal: true, isRequired: true, transformFunction: null } }, ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexExceptionPageComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.1.0", version: "20.3.26", type: GeexExceptionPageComponent, isStandalone: true, selector: "geex-exception-page", inputs: { illustration: { classPropertyName: "illustration", publicName: "illustration", isSignal: true, isRequired: true, transformFunction: null }, heading: { classPropertyName: "heading", publicName: "heading", isSignal: true, isRequired: true, transformFunction: null }, description: { classPropertyName: "description", publicName: "description", isSignal: true, isRequired: true, transformFunction: null } }, ngImport: i0, template: `
     <nz-result [nzStatus]="illustration()">
       <div nz-result-title>
         <h1>{{ heading() }}</h1>
@@ -5827,7 +5864,7 @@ class GeexExceptionPageComponent {
     </nz-result>
   `, isInline: true, styles: [":host{display:grid;min-height:100dvh;place-items:center;overflow-wrap:anywhere}nz-result{width:min(100%,40rem);min-width:0;padding:32px 16px}h1{margin:0 0 6px;font-size:24px;line-height:1.4;color:inherit;font-weight:600}.actions{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:0}\n"], dependencies: [{ kind: "ngmodule", type: NzResultModule }, { kind: "component", type: i1$4.NzResultComponent, selector: "nz-result", inputs: ["nzIcon", "nzTitle", "nzStatus", "nzSubTitle", "nzExtra"], exportAs: ["nzResult"] }, { kind: "directive", type: i1$4.NzResultExtraDirective, selector: "div[nz-result-extra]", exportAs: ["nzResultExtra"] }, { kind: "directive", type: i1$4.NzResultSubtitleDirective, selector: "div[nz-result-subtitle]", exportAs: ["nzResultSubtitle"] }, { kind: "directive", type: i1$4.NzResultTitleDirective, selector: "div[nz-result-title]", exportAs: ["nzResultTitle"] }], changeDetection: i0.ChangeDetectionStrategy.OnPush });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexExceptionPageComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexExceptionPageComponent, decorators: [{
             type: Component,
             args: [{ selector: "geex-exception-page", standalone: true, imports: [NzResultModule], changeDetection: ChangeDetectionStrategy.OnPush, template: `
     <nz-result [nzStatus]="illustration()">
@@ -5843,7 +5880,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       </div>
     </nz-result>
   `, styles: [":host{display:grid;min-height:100dvh;place-items:center;overflow-wrap:anywhere}nz-result{width:min(100%,40rem);min-width:0;padding:32px 16px}h1{margin:0 0 6px;font-size:24px;line-height:1.4;color:inherit;font-weight:600}.actions{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin:0}\n"] }]
-        }] });
+        }], propDecorators: { illustration: [{ type: i0.Input, args: [{ isSignal: true, alias: "illustration", required: true }] }], heading: [{ type: i0.Input, args: [{ isSignal: true, alias: "heading", required: true }] }], description: [{ type: i0.Input, args: [{ isSignal: true, alias: "description", required: true }] }] } });
 
 const GEEX_EXCEPTION_403_PROFILE_PATH = new InjectionToken("GEEX_EXCEPTION_403_PROFILE_PATH", {
     providedIn: "root",
@@ -5862,8 +5899,8 @@ class ForbiddenPage {
     profileLabel = inject(GEEX_EXCEPTION_403_PROFILE_LABEL, { optional: true });
     i18n = inject(GEEX_I18N);
     get labels() { return this.i18n.Geex.exception; }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ForbiddenPage, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ForbiddenPage, isStandalone: true, selector: "ng-component", ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ForbiddenPage, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: ForbiddenPage, isStandalone: true, selector: "ng-component", ngImport: i0, template: `
     <geex-exception-page illustration="403" [heading]="labels.forbidden" [description]="labels.forbiddenHint">
       @if (signedIn) {
         <a nz-button nzType="primary" [routerLink]="profilePath">{{ profileLabel ?? labels.profile }}</a>
@@ -5874,7 +5911,7 @@ class ForbiddenPage {
     </geex-exception-page>
   `, isInline: true, dependencies: [{ kind: "component", type: GeexExceptionPageComponent, selector: "geex-exception-page", inputs: ["illustration", "heading", "description"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i3.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "directive", type: RouterLink, selector: "[routerLink]", inputs: ["target", "queryParams", "fragment", "queryParamsHandling", "state", "info", "relativeTo", "preserveFragment", "skipLocationChange", "replaceUrl", "routerLink"] }] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ForbiddenPage, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ForbiddenPage, decorators: [{
             type: Component,
             args: [{
                     imports: [GeexExceptionPageComponent, NzButtonModule, RouterLink],
@@ -5893,14 +5930,14 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
 class NotFoundPage {
     i18n = inject(GEEX_I18N);
     get labels() { return this.i18n.Geex.exception; }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: NotFoundPage, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.0", type: NotFoundPage, isStandalone: true, selector: "ng-component", ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: NotFoundPage, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "14.0.0", version: "20.3.26", type: NotFoundPage, isStandalone: true, selector: "ng-component", ngImport: i0, template: `
     <geex-exception-page illustration="404" [heading]="labels.notFound" [description]="labels.notFoundHint">
       <a nz-button nzType="primary" routerLink="/">{{ labels.home }}</a>
     </geex-exception-page>
   `, isInline: true, dependencies: [{ kind: "component", type: GeexExceptionPageComponent, selector: "geex-exception-page", inputs: ["illustration", "heading", "description"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: RouterLink, selector: "[routerLink]", inputs: ["target", "queryParams", "fragment", "queryParamsHandling", "state", "info", "relativeTo", "preserveFragment", "skipLocationChange", "replaceUrl", "routerLink"] }] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: NotFoundPage, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: NotFoundPage, decorators: [{
             type: Component,
             args: [{
                     imports: [GeexExceptionPageComponent, NzButtonModule, RouterLink],
@@ -5919,8 +5956,8 @@ class ServerErrorPage {
     retry(target) {
         location.replace(target);
     }
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ServerErrorPage, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: ServerErrorPage, isStandalone: true, selector: "ng-component", ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ServerErrorPage, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: ServerErrorPage, isStandalone: true, selector: "ng-component", ngImport: i0, template: `
     <geex-exception-page illustration="500" [heading]="labels.serverError" [description]="labels.serverErrorHint">
       @if (retryUrl) {
         <button type="button" nz-button nzType="primary" (click)="retry(retryUrl)">{{ labels.retry }}</button>
@@ -5929,7 +5966,7 @@ class ServerErrorPage {
     </geex-exception-page>
   `, isInline: true, dependencies: [{ kind: "component", type: GeexExceptionPageComponent, selector: "geex-exception-page", inputs: ["illustration", "heading", "description"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i3.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: ServerErrorPage, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: ServerErrorPage, decorators: [{
             type: Component,
             args: [{
                     imports: [GeexExceptionPageComponent, NzButtonModule],
@@ -5965,27 +6002,27 @@ class DetailPageLayoutComponent extends GeexPageLayout {
     showBack = input(true, ...(ngDevMode ? [{ debugName: "showBack" }] : []));
     backText = input(...(ngDevMode ? [undefined, { debugName: "backText" }] : []));
     back = output();
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DetailPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.0", type: DetailPageLayoutComponent, isStandalone: true, selector: "detail-page-layout", inputs: { showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back" }, viewQueries: [{ propertyName: "heading", first: true, predicate: GeexPageHeaderComponent, descendants: true, read: ElementRef, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: DetailPageLayoutComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.2.0", version: "20.3.26", type: DetailPageLayoutComponent, isStandalone: true, selector: "detail-page-layout", inputs: { showBack: { classPropertyName: "showBack", publicName: "showBack", isSignal: true, isRequired: false, transformFunction: null }, backText: { classPropertyName: "backText", publicName: "backText", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { back: "back" }, viewQueries: [{ propertyName: "heading", first: true, predicate: GeexPageHeaderComponent, descendants: true, read: ElementRef, isSignal: true }], usesInheritance: true, ngImport: i0, template: `
+    <geex-page-header pageType="detail" [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backText]="backText()" (back)="back.emit()" />
     <div class="detail" data-geex-region="页体">
       <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>
       <aside data-geex-region="页体.右侧浮动内容区域"><ng-content select="[sidebar]" /></aside>
     </div>
-  `, isInline: true, styles: [":host{display:block}.detail{--gap: var(--geex-panel-gap, 12px);--side-top: var(--geex-sticky-top, var(--gap));display:flex;gap:var(--gap);align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - var(--gap));overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + var(--gap))}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:var(--gap);max-height:none}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }] });
+  `, isInline: true, styles: [":host{display:block}.detail{--gap: var(--geex-panel-gap, 12px);--side-top: var(--geex-sticky-top, var(--gap));display:flex;gap:var(--gap);align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - var(--gap));overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + var(--gap))}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:var(--gap);max-height:none}}\n"], dependencies: [{ kind: "component", type: GeexPageHeaderComponent, selector: "geex-page-header", inputs: ["title", "pageType", "parentUrl", "recordName", "recordUrl", "tags", "action", "info", "tab", "showBack", "backDisabled", "backText"], outputs: ["back"] }] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: DetailPageLayoutComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: DetailPageLayoutComponent, decorators: [{
             type: Component,
             args: [{ selector: "detail-page-layout", standalone: true, imports: [GeexPageHeaderComponent], template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
+    <geex-page-header pageType="detail" [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [info]="headerInfo()"
       [action]="headerAction()" [tab]="headerTab()" [showBack]="showBack()" [backText]="backText()" (back)="back.emit()" />
     <div class="detail" data-geex-region="页体">
       <div class="main" data-geex-region="页体.主要内容区域"><ng-content /></div>
       <aside data-geex-region="页体.右侧浮动内容区域"><ng-content select="[sidebar]" /></aside>
     </div>
   `, styles: [":host{display:block}.detail{--gap: var(--geex-panel-gap, 12px);--side-top: var(--geex-sticky-top, var(--gap));display:flex;gap:var(--gap);align-items:flex-start}.main{flex:1;min-width:0;overflow-wrap:anywhere}aside{width:clamp(248px,24%,320px);position:sticky;top:var(--side-top);max-height:calc(100dvh - var(--side-top) - var(--gap));overflow:auto;overflow-wrap:anywhere}@media(min-width:961px)and (min-height:600px){.detail{--side-top: calc(var(--geex-sticky-top, 0px) + var(--geex-header-height, 0px) + var(--gap))}}aside:empty{display:none}@media(max-width:960px){.detail{display:block}aside{width:auto;position:static;margin-top:var(--gap);max-height:none}}\n"] }]
-        }], ctorParameters: () => [] });
+        }], ctorParameters: () => [], propDecorators: { heading: [{ type: i0.ViewChild, args: [i0.forwardRef(() => GeexPageHeaderComponent), { ...{ read: (ElementRef) }, isSignal: true }] }], showBack: [{ type: i0.Input, args: [{ isSignal: true, alias: "showBack", required: false }] }], backText: [{ type: i0.Input, args: [{ isSignal: true, alias: "backText", required: false }] }], back: [{ type: i0.Output, args: ["back"] }] } });
 
 /** Place inside the owning inline form so both rows share submission and reset. */
 class GeexFilterBarComponent {
@@ -5994,8 +6031,8 @@ class GeexFilterBarComponent {
     labels = inject(GEEX_I18N);
     expanded = signal(false, ...(ngDevMode ? [{ debugName: "expanded" }] : []));
     extended = contentChild("extendedFilters", ...(ngDevMode ? [{ debugName: "extended" }] : []));
-    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexFilterBarComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
-    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.0", type: GeexFilterBarComponent, isStandalone: true, selector: "geex-filter-bar", inputs: { summary: { classPropertyName: "summary", publicName: "summary", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { resetFilters: "resetFilters" }, queries: [{ propertyName: "extended", first: true, predicate: ["extendedFilters"], descendants: true, isSignal: true }], ngImport: i0, template: `
+    static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexFilterBarComponent, deps: [], target: i0.ɵɵFactoryTarget.Component });
+    static ɵcmp = i0.ɵɵngDeclareComponent({ minVersion: "17.0.0", version: "20.3.26", type: GeexFilterBarComponent, isStandalone: true, selector: "geex-filter-bar", inputs: { summary: { classPropertyName: "summary", publicName: "summary", isSignal: true, isRequired: false, transformFunction: null } }, outputs: { resetFilters: "resetFilters" }, queries: [{ propertyName: "extended", first: true, predicate: ["extendedFilters"], descendants: true, isSignal: true }], ngImport: i0, template: `
     <ng-content />
     <div class="actions" data-geex-region="页头.筛选栏.交互区域">
       <ng-content select="[filterActions]">
@@ -6020,7 +6057,7 @@ class GeexFilterBarComponent {
     }
   `, isInline: true, styles: [":host,.extended,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}:host{width:100%;min-width:0}.extended{flex-basis:100%}.extended[hidden]{display:none}.actions{gap:8px}\n"], dependencies: [{ kind: "directive", type: NgTemplateOutlet, selector: "[ngTemplateOutlet]", inputs: ["ngTemplateOutletContext", "ngTemplateOutlet", "ngTemplateOutletInjector"] }, { kind: "ngmodule", type: NzButtonModule }, { kind: "component", type: i1$1.NzButtonComponent, selector: "button[nz-button], a[nz-button]", inputs: ["nzBlock", "nzGhost", "nzSearch", "nzLoading", "nzDanger", "disabled", "tabIndex", "nzType", "nzShape", "nzSize"], exportAs: ["nzButton"] }, { kind: "directive", type: i2$1.ɵNzTransitionPatchDirective, selector: "[nz-button], [nz-icon], nz-icon, [nz-menu-item], [nz-submenu], nz-select-top-control, nz-select-placeholder, nz-input-group", inputs: ["hidden"] }, { kind: "directive", type: i3.NzWaveDirective, selector: "[nz-wave],button[nz-button]:not([nzType=\"link\"]):not([nzType=\"text\"])", inputs: ["nzWaveExtraNode"], exportAs: ["nzWave"] }, { kind: "ngmodule", type: NzIconModule }, { kind: "directive", type: i6.NzIconDirective, selector: "nz-icon,[nz-icon]", inputs: ["nzSpin", "nzRotate", "nzType", "nzTheme", "nzTwotoneColor", "nzIconfont"], exportAs: ["nzIcon"] }, { kind: "ngmodule", type: NzToolTipModule }, { kind: "directive", type: i8.NzTooltipDirective, selector: "[nz-tooltip]", inputs: ["nzTooltipTitle", "nzTooltipTitleContext", "nz-tooltip", "nzTooltipTrigger", "nzTooltipPlacement", "nzTooltipOrigin", "nzTooltipVisible", "nzTooltipMouseEnterDelay", "nzTooltipMouseLeaveDelay", "nzTooltipOverlayClassName", "nzTooltipOverlayStyle", "nzTooltipArrowPointAtCenter", "cdkConnectedOverlayPush", "nzTooltipColor"], outputs: ["nzTooltipVisibleChange"], exportAs: ["nzTooltip"] }] });
 }
-i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImport: i0, type: GeexFilterBarComponent, decorators: [{
+i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.26", ngImport: i0, type: GeexFilterBarComponent, decorators: [{
             type: Component,
             args: [{ selector: "geex-filter-bar", standalone: true, imports: [NgTemplateOutlet, NzButtonModule, NzIconModule, NzToolTipModule], template: `
     <ng-content />
@@ -6046,7 +6083,7 @@ i0.ɵɵngDeclareClassMetadata({ minVersion: "12.0.0", version: "20.3.0", ngImpor
       </div>
     }
   `, styles: [":host,.extended,.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}:host{width:100%;min-width:0}.extended{flex-basis:100%}.extended[hidden]{display:none}.actions{gap:8px}\n"] }]
-        }] });
+        }], propDecorators: { resetFilters: [{ type: i0.Output, args: ["resetFilters"] }], summary: [{ type: i0.Input, args: [{ isSignal: true, alias: "summary", required: false }] }], extended: [{ type: i0.ContentChild, args: ["extendedFilters", { isSignal: true }] }] } });
 
 function matching(items, predicate) {
     return new List(predicate ? items.filter(predicate) : items);

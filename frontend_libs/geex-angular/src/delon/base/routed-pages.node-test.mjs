@@ -1357,7 +1357,39 @@ it("preserves an active form after blocked back navigation and then returns to i
   assert.equal(reuse.get(url), undefined);
 });
 
-it("applies a delayed record title only when its own routed header is active", () => {
+it("renders page types independently for live and detached tabs, respecting route overrides", () => {
+  const types = load("../router/tab-page-type.ts", { signal });
+  const live = { data: {} };
+  const cached = new Map([
+    ["/requests/1", { data: {} }],
+    ["/requests/2", { data: { suffixIcon: false } }],
+    ["/requests/3", { data: { suffixIcon: "upload" } }],
+  ]);
+  const { GeexTabsDirective } = load("../router/geex-tab.directive.ts", {
+    ...types, Directive: () => type => type, inject: token => token, isDevMode: () => false, toSignal: () => signal(),
+    MenuService: {}, ReuseTabComponent: {},
+    Router: { url: "/requests", routerState: { snapshot: { root: live } } },
+    ReuseTabService: { get: url => ({ _snapshot: cached.get(url) }), getTruthRoute: snapshot => snapshot },
+  });
+  const tabs = new GeexTabsDirective();
+  const liveIcon = computed(() => tabs.suffixIcon({ url: "/requests" }));
+  assert.equal(liveIcon(), undefined);
+  types.tabPageType(live).set("list");
+  assert.equal(liveIcon(), "unordered-list");
+  for (const route of cached.values()) types.tabPageType(route).set("detail");
+  types.tabPageType(live).set("create");
+  assert.equal(liveIcon(), "plus");
+  types.tabPageType(live).set("edit");
+  assert.equal(liveIcon(), "edit");
+  assert.equal(tabs.suffixIcon({ url: "/requests/1" }), "file-text");
+  assert.equal(tabs.suffixIcon({ url: "/requests/2" }), undefined);
+  assert.equal(tabs.suffixIcon({ url: "/requests/3" }), "upload");
+  types.tabPageType(live).set(undefined);
+  assert.equal(liveIcon(), undefined);
+});
+
+it("applies delayed titles and page types only to the active snapshot and restores them after attachment", () => {
+  const { tabPageType } = load("../router/tab-page-type.ts", { signal });
   const route = { snapshot: { pathFromRoot: [] }, children: [] };
   const router = { routerState: { root: { children: [route] } }, navigationReload: signal(undefined) };
   const tabs = {};
@@ -1368,21 +1400,29 @@ it("applies a delayed record title only when its own routed header is active", (
   const { GeexPageHeaderComponent } = load("../layout/page-header.component.ts", {
     Component: () => type => type, Directive: () => type => type, ViewEncapsulation, computed, input, output: () => ({}),
     toSignal: () => signal(), inject: token => token, effect: fn => { render = fn; },
-    isRouteActive, Router: router, ActivatedRoute: route, ReuseTabService: tabs, MenuService: {},
+    isRouteActive, tabPageType, Router: router, ActivatedRoute: route, ReuseTabService: tabs, MenuService: {},
     TitleService: { setTitle: text => titles.push(text) },
   });
   const header = new GeexPageHeaderComponent();
   header.title.set("Edit task");
+  header.pageType.set("edit");
   render();
+  const initial = route.snapshot;
+  assert.equal(tabPageType(initial)(), "edit");
   router.routerState.root.children = [{ children: [] }];
   tabs.title = "Another tab";
   header.recordName.set("Delayed task");
+  header.pageType.set("detail");
   render();
+  assert.equal(tabPageType(initial)(), "edit");
   assert.equal(tabs.title, "Another tab");
   assert.deepEqual(titles, ["Edit task"]);
   router.routerState.root.children = [route];
+  route.snapshot = { pathFromRoot: [] };
   router.navigationReload.set({});
   render();
+  assert.equal(tabPageType(route.snapshot)(), "detail");
+  assert.equal(tabPageType(initial)(), "edit");
   assert.equal(tabs.title, "Delayed task");
   assert.deepEqual(titles, ["Edit task", "Delayed task"]);
 });

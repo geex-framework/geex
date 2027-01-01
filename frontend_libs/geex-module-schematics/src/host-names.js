@@ -43,12 +43,19 @@ function hasRoute(routes, name, unwrap, seen = new Set()) {
   return false;
 }
 
-function hasKey(object, key, unwrap, seen = new Set()) {
-  if (!object?.properties || seen.has(object)) return false;
+function findProperty(object, key, unwrap, seen = new Set()) {
+  if (!object?.properties || seen.has(object)) return;
   seen.add(object);
-  return object.properties.some(p => ts.isSpreadAssignment(p)
-    ? hasKey(unwrap(p.expression), key, unwrap, seen)
-    : (p.name?.text ?? unwrap(p.name?.expression)?.text) === key);
+  // Later fields override the data inherited from a shared route.
+  for (let i = object.properties.length - 1; i >= 0; i--) {
+    const field = object.properties[i];
+    if (ts.isSpreadAssignment(field)) {
+      const inherited = findProperty(unwrap(field.expression), key, unwrap, seen);
+      if (inherited) return inherited;
+    } else if ((field.name?.text ?? unwrap(field.name?.expression)?.text) === key) {
+      return field;
+    }
+  }
 }
 
 function checkHostNames(read, modules, definition) {
@@ -67,7 +74,7 @@ function checkHostNames(read, modules, definition) {
     const pack = read(file);
     if (!pack) continue;
     const { root, unwrap } = literal(pack, file, "default");
-    if (hasKey(root, key, unwrap)) {
+    if (findProperty(root, key, unwrap)) {
       throw new SchematicsException(`Host i18n key ${key} already exists in ${file}. Choose a different module name.`);
     }
   }
@@ -76,8 +83,8 @@ function checkHostNames(read, modules, definition) {
 exports.checkHostNames = checkHostNames;
 
 // Recognize route literals without treating unrelated data objects or comments as retired routes.
-function singletonRoute(source, path) {
-  if (!source.includes("singleton")) return;
+function routeDataLine(source, path, key) {
+  if (!source.includes(key)) return;
   const { file, unwrap } = literal(source, path, "routes");
   const routeKeys = new Set(["component", "loadComponent", "loadChildren", "redirectTo", "children", "canActivate", "resolve"]);
   function inRoutes(node) {
@@ -89,15 +96,14 @@ function singletonRoute(source, path) {
     return false;
   }
   return ts.forEachChild(file, function visit(node) {
-    if (ts.isObjectLiteralExpression(node)) {
-      const data = node.properties.find(p => p.name?.text === "data");
-      if (data && node.properties.some(p => ["path", "matcher"].includes(p.name?.text)) &&
-          (node.properties.some(p => routeKeys.has(p.name?.text)) || inRoutes(node)) &&
-          hasKey(unwrap(data.initializer ?? data.name), "singleton", unwrap))
+    if (ts.isObjectLiteralExpression(node) && node.properties.some(p => ["path", "matcher"].includes(p.name?.text)) &&
+        (node.properties.some(p => routeKeys.has(p.name?.text)) || inRoutes(node))) {
+      const data = findProperty(node, "data", unwrap);
+      if (data && findProperty(unwrap(data.initializer ?? data.name), key, unwrap))
         return file.getLineAndCharacterOfPosition(data.getStart(file)).line + 1;
     }
     return ts.forEachChild(node, visit);
   });
 }
 
-exports.singletonRoute = singletonRoute;
+exports.routeDataLine = routeDataLine;

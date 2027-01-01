@@ -179,6 +179,10 @@ reuse-tab[geexTabs].reuse-tab__line {
   .ant-tabs-ink-bar { display: none; }
 
   .ant-tabs-nav .ant-tabs-tab {
+    @inset: 8px;
+    @gap: 5px;
+    @suffix-size: 11px;
+
     margin: 0;
     & + .ant-tabs-tab { margin-inline-start: 4px; }
     .ant-tabs-tab-btn {
@@ -202,11 +206,47 @@ reuse-tab[geexTabs].reuse-tab__line {
       display: flex;
       align-items: center;
       height: 100%;
-      padding: 0 20px 0 10px;
+      padding: 0 (@inset + @suffix-size + @gap) 0 @inset;
     }
 
-    .reuse-tab__op { top: 50%; right: 4px; transform: translateY(-50%); }
+    .geex-tab-prefix { margin-inline-end: @gap; }
+    .geex-tab-suffix, .reuse-tab__op {
+      position: absolute;
+      top: 50%;
+      right: @inset - @gap;
+      transform: translateY(-50%);
+      margin: 0;
+      padding: @gap;
+      font-size: @suffix-size;
+      color: @text-color;
+    }
+    .geex-tab-suffix {
+      pointer-events: none;
+
+      // Ant outlines share a 896-unit viewBox. Fit the painted paths to the close glyph, keeping the SVG slot intact.
+      .fit-close(@width, @height: @width) {
+        @close-extent: 691.4;
+        > path {
+          transform-box: fill-box;
+          transform-origin: center;
+          transform: scale((@close-extent / @width), (@close-extent / @height));
+        }
+      }
+      svg[data-icon="unordered-list"] { .fit-close(816, 680); }
+      svg[data-icon="plus"] { .fit-close(720); }
+      svg[data-icon="edit"] { .fit-close(800); }
+      svg[data-icon="file-text"] { .fit-close(704, 896); }
+    }
+
+    .show-tab-close() {
+      .reuse-tab__op { display: block; }
+      &:has(.reuse-tab__op) .geex-tab-suffix { visibility: hidden; }
+    }
+    &:hover, &:has(:focus-visible) { .show-tab-close(); }
+    @media (hover: none) { .show-tab-close(); }
   }
 }
 
 .ant-dropdown-menu .reuse-tab__name { display: inline-block; width: 90%; }
+.ant-dropdown-menu .geex-tab-suffix { display: none; }
+.ant-dropdown-menu .geex-tab-prefix { margin-inline-end: 5px; }

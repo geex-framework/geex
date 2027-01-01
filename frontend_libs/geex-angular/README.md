@@ -407,7 +407,7 @@ Column headings follow the alignment of their values. Set alignment once on the 
 | Dates, Cron expressions and other short values | Center | Use ST's `date` for dates and `className: "text-center"` for short text. |
 | Amounts, counts and sizes | Right | Use ST's `number` or `currency`, or `className: "text-right"` to keep custom formatting. |
 
-Omit `width` on ordinary columns. For example, `{ title: labels.name, index: "name", fixed: "left" }` pins the name and the leading checkbox. Use `fixed: "right"` on frequently used actions at the end of a wide table. On narrow cards the action column scrolls first, then the identifier. The built-in ST keeps values on one line and shows full text on hover.
+Omit `width` on ordinary columns. For example, `{ title: labels.name, index: "name", fixed: "left" }` pins the name and the leading checkbox. Use `fixed: "right"` on frequently used actions at the end of a wide table. The compact theme casts a shadow onto the scrolling columns only where a pinned edge covers content. On narrow cards the action column scrolls first, then the identifier. The built-in ST keeps values on one line and shows full text on hover.
 
 For flat lists, the layout measures the widest header or visible cell in each automatic column after ST applies permissions, formatting and paging. Front pagination, new rows, column changes and resizing the list or viewport update the measurement. Only the buttons shown on the current page contribute to the action width. Ordinary text is capped at 280px, with room for a wider header. Set `width` explicitly to reserve space for a composite cell or a longer preview. Explicit widths take precedence. The layout writes measurements through ST's `widthConfig`. A resize keeps the column definitions stable so row formatters and action predicates run only for data or column changes.
 
@@ -527,27 +527,40 @@ const routes: GeexRoutes = [
 
 ### 页签图标
 
-在宿主布局中引入 `GeexTabMenuDirective` / `GeexTabsDirective` 和 `NzIconModule`, 用 Delon 的 `titleRender` 显示图标和标题. 已使用 `tabs.icon(item)` 的布局升级库后自动生效.
+在宿主布局中引入 `GeexTabMenuDirective` / `GeexTabsDirective` 和 `NzIconModule`, 在 Delon 的 `titleRender` 中分别绑定两端.
 
 ```html
 <layout-default-nav geexTabMenu></layout-default-nav>
 <reuse-tab geexTabs #reuseTab #tabs="geexTabs" [titleRender]="tabTitle" [tabMaxWidth]="196"></reuse-tab>
 <ng-template #tabTitle let-item>
-  @if (tabs.icon(item); as icon) { <i nz-icon [nzType]="icon" class="mr-xs" aria-hidden="true"></i> }
-  {{ item.title }}
+  @if (tabs.prefixIcon(item); as prefixIcon) { <i nz-icon [nzType]="prefixIcon" class="geex-tab-prefix" aria-hidden="true"></i> }
+  <span>{{ item.title }}</span>
+  @if (tabs.suffixIcon(item); as suffixIcon) { <i nz-icon [nzType]="suffixIcon" class="geex-tab-suffix" aria-hidden="true"></i> }
 </ng-template>
 <router-outlet (activate)="reuseTab.activate($event)" (attach)="reuseTab.activate($event)"></router-outlet>
 ```
 
-在菜单上配置一次 `icon: "anticon-user"` 即可. 例如 `/identity/user?page=2#row` 对应 `/identity/user`, 页签沿用用户图标. 若匹配的菜单项没有图标, 则页签只查找其直接父级. 例如 "审批流" 下的 "审批事项" 和 "流程模板" 可共用 `anticon-audit`.
+前缀表示业务入口. 在菜单配置一次 `icon: "anticon-user"`, `/identity/user?page=2` 和 `/identity/user/edit/4` 都会显示用户图标. 页签按完整路径段匹配最长菜单路径, 忽略查询和片段. 若命中项没有图标, 则页签只取其直接父级的图标. 无匹配或图片/SVG/CSS 类/iconfont 等非 NG-ZORRO 图标会留空. 页签复用仍按[标签路由](#标签路由)的精确菜单匹配规则执行.
 
-| 页面配置 | 页签显示 |
+后缀表示页面类型. 标准布局自动提供类型, 独立使用 `geex-page-header` 的页面可通过 `pageType` 指定类型.
+
+| 布局 | 形态 | 默认后缀 |
+| --- | --- | --- |
+| `list-page-layout` | 列表 | `unordered-list` |
+| `edit-page-layout` | 新建, `[recordName]="null"` | `plus` |
+| `edit-page-layout` | 编辑, 传入已保存的记录名或省略 `recordName` | `edit` |
+| `detail-page-layout` | 详情 | `file-text` |
+
+同一张表单可以绑定 `[recordName]="entity ? entity.name : null"`. 后缀和关闭图标共用正文色 `@text-color` (默认 `#303D56`). 当可关闭的页签被悬停或获得键盘焦点时, 关闭图标在原位替换后缀. 无悬停能力的设备优先显示关闭入口. 不可关闭的页签保留后缀.
+
+| 路由配置 | 显示结果 |
 | --- | --- |
-| `data: { pageIcon: "edit" }` | 使用指定的 NG-ZORRO 图标, 标题仍可显示记录名 |
-| `data: { pageIcon: false }` | 只显示文字, 即使菜单有图标 |
-| 省略 `pageIcon` | 从当前生效菜单按路径精确匹配, 与 `data.tab.reuse` 的选择无关 |
+| 不配置图标 | 前缀随菜单, 后缀随布局 |
+| `data: { prefixIcon: "team" }` | 只替换业务图标 |
+| `data: { suffixIcon: "upload" }` | 只替换类型图标 |
+| `data: { prefixIcon: false, suffixIcon: false }` | 只显示标题, 保留关闭操作 |
 
-未匹配的子路径如 `/identity/user/edit/4` 只使用路由指定的图标. 默认模板接收 Delon 解析出的 NG-ZORRO 图标名. 若图标为图片/SVG/CSS 类或 iconfont, 则页签保留纯文字. 升级已安装的 Identity 模块时, 可将组织架构的菜单图标改为 `anticon-apartment`, 以区别于用户管理.
+从 11.0.1 升级时, 将布局的 `tabs.icon(item)` 改为上面的双图标模板. 移除为标准操作重复配置的 `data.pageIcon`. 自定义图标按用途迁至 `data.prefixIcon` 或 `data.suffixIcon`. 旧的 `pageIcon: false` 可按上表示例关闭两端. 已安装的业务模块和宿主布局需同步修改.
 
 ### 打开与关闭
 

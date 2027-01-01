@@ -22,7 +22,7 @@ import { centeredColumnTypes, estimateColumnWidth, measureRenderedColumnWidths }
   encapsulation: ViewEncapsulation.None,
   styleUrl: "./list-page-layout.component.css",
   template: `
-    <geex-page-header [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
+    <geex-page-header pageType="list" [title]="title()" [parentUrl]="parentUrl()" [tags]="headerTags()" [action]="headerAction()"
       [tab]="headerTab()" [info]="headerInfo()">
       <div class="geex-page-filters" data-geex-region="页头.筛选栏"><ng-content select="[filters]" /></div>
     </geex-page-header>

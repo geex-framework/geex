@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Kind, parse, visit } from "graphql";
 import ts from "typescript";
-import { singletonRoute } from "../src/host-names.js";
+import { routeDataLine } from "../src/host-names.js";
 
 // Geex 4307f12d / Template 9468f3a3 / Platform 30a9402f. Index by template so renamed installs match.
 const originals = JSON.parse(fs.readFileSync(new URL("./v11-obsolete.json", import.meta.url), "utf8"));
@@ -123,11 +123,12 @@ export function obsoleteFiles(admin) {
     const document = parsed.get(file);
     if (!entry && /\.[cm]?[tj]sx?$/i.test(file) && !file.endsWith(".gql.ts")) {
       const source = fs.readFileSync(file, "utf8");
-      const line = singletonRoute(source, file);
-      if (line) candidates.set(file, {
-        file, hash: digest(source), reason: "review route manually",
-        hint: `Line ${line}: data.singleton is ignored. For one tab per path use data: { tab: { reuse: "path" } }. Review other reuse modes for false.`,
-      });
+      const singleton = routeDataLine(source, file, "singleton");
+      const pageIcon = routeDataLine(source, file, "pageIcon");
+      const hints = [];
+      if (singleton) hints.push(`Line ${singleton}: data.singleton is ignored. For one tab per path use data: { tab: { reuse: "path" } }. Review other reuse modes for false.`);
+      if (pageIcon) hints.push(`Line ${pageIcon}: remove data.pageIcon for standard pages. Use prefixIcon for the menu and suffixIcon for the page type. Set both to false for text only.`);
+      if (hints.length) candidates.set(file, { file, hash: digest(source), reason: "review route manually", hint: hints.join(" ") });
     }
     if (!entry && !document) continue;
     const incompatible = incompatibleOperation(document?.doc, types);
