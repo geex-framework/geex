@@ -16,8 +16,7 @@ import { RouteParams, RoutedComponent } from "./routed.component.base";
 
 type ReviewedRow = { id: string; revision: string };
 type SortDirection = "ascend" | "descend";
-// pims 兼容：V11 数组形态与 PIMS 单对象形态并存（orderedSort 已同时支持两种输入）。
-type ListSort = Record<string, SortDirection>[] | Record<string, SortDirection>;
+type ListSort = Record<string, SortDirection>[];
 
 /** Each URL array element supplies exactly one GraphQL sort key. Old object links retain their stored order. */
 function orderedSort(input: unknown): ListSort {

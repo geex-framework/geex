@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Authentication.Core.Entities;
-using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Authorization.Events;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
@@ -158,7 +157,9 @@ public sealed class RbacEnforcer : IRbacEnforcer
         // pims 兼容：init_admin 等“先创建后分配”的迁移场景下，用户尚在 Attach 未提交状态，
         // 查询库内快照找不到时回退到当前工作单元已跟踪实体（提交期仍有唯一约束与乐观锁兜底）。
         return _uow.Query<IAuthUser>().SingleOrDefault(x => x.Id == id)
-            ?? _uow.DbContext.DbDataCache.Get<User>(id)
+            ?? _uow.DbContext.DbDataCache.TypedCacheDictionary.Values
+                .SelectMany(group => group.Values)
+                .FirstOrDefault(entity => entity is IAuthUser user && user.Id == id)
             ?? throw InvalidTarget();
     }
 
