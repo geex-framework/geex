@@ -29,7 +29,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         : this()
     {
         var inputs = data.Nodes;
-        SetDefinition(data.Name, data.Description, inputs.Count);
+        SetDefinition(data.Name, data.Description, !string.IsNullOrWhiteSpace(data.TemplateId) ? Math.Max(inputs.Count, 1) : inputs.Count);
         AssociatedEntityType = data.AssociatedEntityType;
         AssociatedEntityId = data.AssociatedEntityId;
         var association = CheckAssociation("请同时提供关联对象类型和编号.");
@@ -85,10 +85,12 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
             OrgCode = template.OrgCode;
         }
         var definitions = template.Nodes.OrderBy(node => node.Index).ToList();
-        if (inputs != null)
+        if (inputs != null && inputs.Count > 0)
         {
             if (revision != null) template.RequireRevision(revision);
-            if (!definitions.Select(node => node.Id).SequenceEqual(inputs.Select(input => input.Id)))
+            // pims 旧调用传模板 Id 时 nodes 只带审批人等覆盖项（不带模板节点 Id），按位置对齐；显式带 Id 时仍严格核对序列。
+            if (inputs.All(input => !string.IsNullOrWhiteSpace(input.Id)) &&
+                !definitions.Select(node => node.Id).SequenceEqual(inputs.Select(input => input.Id)))
                 throw new UserFriendlyException("审批节点与模板不一致, 请重新选择模板.");
         }
 
@@ -97,7 +99,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         Tags = [.. template.Tags];
         FormFields = template.FormFields.Select(x => x.Copy()).ToList();
         return definitions
-            .Select((definition, i) => new ApprovalFlowNode(definition, inputs?[i].AuditUserId))
+            .Select((definition, i) => new ApprovalFlowNode(definition, inputs != null && i < inputs.Count ? inputs[i].AuditUserId : null))
             .ToList();
     }
 
