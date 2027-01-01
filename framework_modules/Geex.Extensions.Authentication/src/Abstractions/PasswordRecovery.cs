@@ -17,8 +17,10 @@ public static class PasswordRecovery
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "短信找回密码未启用, 请联系管理员.");
 
         var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-        var matches = uow.Query<IAuthUser>().InTenant(tenant)
-            .Where(x => x.PhoneNumber == phoneNumber).Take(2).ToList();
+        // 与 MatchUserIdentifier 同口径：宿主上下文（Code 为空）不叠加显式租户过滤，避免非空租户账号无法找回密码。
+        var accounts = uow.Query<IAuthUser>();
+        if (!string.IsNullOrEmpty(tenant)) accounts = accounts.InTenant(tenant);
+        var matches = accounts.Where(x => x.PhoneNumber == phoneNumber).Take(2).ToList();
         if (string.IsNullOrWhiteSpace(phoneNumber) || matches is not [{ IsEnable: true } user] ||
             !string.IsNullOrEmpty(tenant) && !uow.Query<ITenant>().Any(x => x.Code == tenant && x.IsEnabled))
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "该手机号无法自助找回密码, 请联系管理员.");

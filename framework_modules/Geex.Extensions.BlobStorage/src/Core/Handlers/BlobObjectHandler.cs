@@ -68,6 +68,8 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
             {
                 await blobObject.DeleteAsync(cancellationToken);
             }
+            // 与 pims 旧行为一致：请求处理器返回前提交删除（CountDocuments 等无会话读取立即可见），并触发 AfterCommit 物理清理。
+            await Uow.SaveChanges(cancellationToken);
         }
     }
 }

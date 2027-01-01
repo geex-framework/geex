@@ -55,7 +55,15 @@ namespace MongoDB.Entities
         }
         public IMongoDatabase DefaultDb => DB.DefaultDb;
 
-        public ILogger<DbContext> Logger => field ??= (this.ServiceProvider?.GetService<ILogger<DbContext>>() ?? NullLogger<DbContext>.Instance);
+        public ILogger<DbContext> Logger
+        {
+            get
+            {
+                if (field != null) return field;
+                try { return field = (this.ServiceProvider?.GetService<ILogger<DbContext>>() ?? NullLogger<DbContext>.Instance); }
+                catch (ObjectDisposedException) { return field = NullLogger<DbContext>.Instance; }
+            }
+        }
 
         /// <summary>
         /// 过滤器集合<br/>
