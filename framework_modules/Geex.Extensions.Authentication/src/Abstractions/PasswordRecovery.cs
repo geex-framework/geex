@@ -17,9 +17,11 @@ public static class PasswordRecovery
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "短信找回密码未启用, 请联系管理员.");
 
         var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
-        // 与 MatchUserIdentifier 同口径：宿主上下文（Code 为空）不叠加显式租户过滤，避免非空租户账号无法找回密码。
+        // 与 MatchUserIdentifier 同口径：仅 PIMS 宿主沿用空宿主全局放行。
         var accounts = uow.Query<IAuthUser>();
-        if (!string.IsNullOrEmpty(tenant)) accounts = accounts.InTenant(tenant);
+        if (!string.IsNullOrEmpty(tenant) ||
+            uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true)
+            accounts = accounts.InTenant(tenant);
         var matches = accounts.Where(x => x.PhoneNumber == phoneNumber).Take(2).ToList();
         if (string.IsNullOrWhiteSpace(phoneNumber) || matches is not [{ IsEnable: true } user] ||
             !string.IsNullOrEmpty(tenant) && !uow.Query<ITenant>().Any(x => x.Code == tenant && x.IsEnabled))
