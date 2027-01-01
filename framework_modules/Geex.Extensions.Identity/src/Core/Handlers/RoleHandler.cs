@@ -15,7 +15,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         {
             var role = new Role(request.RoleCode, request.RoleName, request.IsStatic ?? false);
             if (request.IsDefault.HasValue) role.IsDefault = request.IsDefault.Value;
-            Uow.Attach(role);
+            work.Attach(role);
             return Task.FromResult<IRole>(role);
         }
 
