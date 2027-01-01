@@ -63,6 +63,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 ?? throw new BusinessException(
                     GeexExceptionType.NotFound,
                     message: "账号尚未关联本地用户, 请使用 resolveLogin.");
+            if (request.LoginProvider == LoginProviderEnum.Local &&
+                _uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true &&
+                _currentUser.Session is { } existing && existing.UserId == user.Id)
+                return existing;
 
             return await BeginLinkedSessionAsync(user, login!, cancellationToken);
         }
