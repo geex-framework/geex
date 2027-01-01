@@ -13,7 +13,15 @@ namespace Geex.Extensions.Identity.Gql
 {
     public sealed class RoleMutation : MutationExtension<RoleMutation>
     {
-        public Task<bool> DeleteRole(RevisionTarget[] targets) => _uow.DeleteReviewedAsync<Role>(targets);
+        public async Task<bool> DeleteRole(string[]? ids = null, RevisionTarget[]? targets = null)
+        {
+            if (ids == null) return await _uow.DeleteReviewedAsync<Role>(targets ?? []);
+            if (_legacyIdentityBehavior?.Enabled != true)
+                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请使用带版本的目标删除角色.");
+            await _uow.RequirePermission(IdentityPermission.RolePermission.Delete);
+            var roles = _uow.LoadReviewed<Role>(ids.Select(id => new RevisionTarget(id, null)).ToArray());
+            return await _uow.DeleteReviewedAsync<Role>(roles.Select(role => new RevisionTarget(role.Id, role.Revision)).ToArray());
+        }
 
         protected override void Configure(IObjectTypeDescriptor<RoleMutation> descriptor)
         {
@@ -22,10 +30,12 @@ namespace Geex.Extensions.Identity.Gql
         }
 
         private readonly IUnitOfWork _uow;
+        private readonly LegacyIdentityBehaviorOptions? _legacyIdentityBehavior;
 
-        public RoleMutation(IUnitOfWork uow)
+        public RoleMutation(IUnitOfWork uow, LegacyIdentityBehaviorOptions? legacyIdentityBehavior = null)
         {
-            this._uow = uow;
+            _uow = uow;
+            _legacyIdentityBehavior = legacyIdentityBehavior;
         }
 
         public async Task<IRole> CreateRole(CreateRoleRequest request)
@@ -53,6 +63,12 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<bool> SetRoleDefault(SetRoleDefaultRequest request)
         {
             var role = await RequireRole(request.RoleId);
+            if (_legacyIdentityBehavior?.Enabled == true)
+                request = request with
+                {
+                    Revision = request.Revision ?? role.Revision,
+                    DefaultRoleRevision = request.DefaultRoleRevision ?? DefaultRoleSelection.ReadRevision(_uow, role.TenantCode ?? "")
+                };
             role.RequireRevision(request.Revision);
             role.SetReviewedDefault(true, request.DefaultRoleRevision);
             return true;

@@ -22,10 +22,12 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
     public sealed class TenantMutation : MutationExtension<TenantMutation>
     {
         private readonly IUnitOfWork _uow;
+        private readonly LegacyIdentityBehaviorOptions? _legacyIdentityBehavior;
 
-        public TenantMutation(IUnitOfWork uow)
+        public TenantMutation(IUnitOfWork uow, LegacyIdentityBehaviorOptions? legacyIdentityBehavior = null)
         {
-            this._uow = uow;
+            _uow = uow;
+            _legacyIdentityBehavior = legacyIdentityBehavior;
         }
 
         protected override void Configure(IObjectTypeDescriptor<TenantMutation> descriptor)
@@ -35,6 +37,10 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
             descriptor.Field(x => x.EditTenant(default)).Authorize(MultiTenantPermission.TenantPermission.Edit);
             descriptor.Field(x => x.CheckTenant(default!)).AllowAnonymous();
             base.Configure(descriptor);
+            if (_legacyIdentityBehavior?.Enabled == true)
+                descriptor.Field(x => x.ToggleTenantAvailability(default)).Authorize(MultiTenantPermission.TenantPermission.Edit);
+            else
+                descriptor.Ignore(x => x.ToggleTenantAvailability(default));
         }
 
         public async Task<ITenant> CreateTenant(CreateTenantInput request)
@@ -61,6 +67,9 @@ namespace Geex.Extensions.MultiTenant.Gql.Schemas
         /// </summary>
         /// <returns>当前租户的可用性</returns>
         public Task<bool> SetTenantAvailability(SetTenantAvailabilityRequest request) => _uow.Request(request);
+
+        /// <summary>旧 PIMS 切换入口；V11 默认宿主不暴露该字段。</summary>
+        public Task<bool> ToggleTenantAvailability(ToggleTenantAvailabilityRequest request) => _uow.Request(request);
 
         /// <summary>
         /// 校验Tenant可用性

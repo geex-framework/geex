@@ -19,6 +19,7 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
         IRequestHandler<ProvisionTenantRequest, ITenant>,
         IRequestHandler<EditTenantRequest, ITenant>,
         IRequestHandler<SetTenantAvailabilityRequest, bool>,
+        IRequestHandler<ToggleTenantAvailabilityRequest, bool>,
         IRequestHandler<SyncExternalTenantRequest, ITenant>
     {
 
@@ -115,6 +116,13 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
                 throw new BusinessException(GeexExceptionType.Conflict, message: "租户状态或影响范围已变化, 请重新核对.");
             tenant.IsEnabled = request.IsEnabled;
             return Task.FromResult(tenant.IsEnabled);
+        }
+
+        public Task<bool> Handle(ToggleTenantAvailabilityRequest request, CancellationToken cancellationToken)
+        {
+            var tenant = GetRequiredTenant(request.Code);
+            var impact = TenantImpact.Read(Uow, tenant);
+            return Handle(new SetTenantAvailabilityRequest(request.Code, !tenant.IsEnabled, impact.Version), cancellationToken);
         }
 
         public async Task<ITenant> Handle(SyncExternalTenantRequest request, CancellationToken cancellationToken)

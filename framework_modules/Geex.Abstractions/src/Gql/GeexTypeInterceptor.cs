@@ -140,10 +140,16 @@ namespace Geex.Gql
             if (runtimeType.FullName is not ("Geex.Extensions.ApprovalFlows.Requests.ApproveApprovalFlowNodeRequest"
                 or "Geex.Extensions.ApprovalFlows.Requests.EditApprovalFlowRequest"
                 or "Geex.Extensions.Messaging.Requests.DeleteMessageDistributionsRequest"
-                or "Geex.Extensions.Messaging.Requests.DeleteMessageRequest")) return;
+                or "Geex.Extensions.Messaging.Requests.DeleteMessageRequest"
+                or "Geex.Extensions.Identity.Requests.SetRoleDefaultRequest")) return;
             if (completionContext.Services.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true) return;
-            var field = definition.Fields.FirstOrDefault(x => x.Name == "revision");
-            if (field != null) field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
+            var fieldNames = runtimeType.FullName == "Geex.Extensions.Identity.Requests.SetRoleDefaultRequest"
+                ? new[] { "revision", "defaultRoleRevision" } : new[] { "revision" };
+            foreach (var fieldName in fieldNames)
+            {
+                var field = definition.Fields.FirstOrDefault(x => x.Name == fieldName);
+                if (field != null) field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
+            }
         }
 
         private void ProcessOneOfConfiguration(ITypeCompletionContext completionContext,

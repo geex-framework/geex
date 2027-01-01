@@ -11,6 +11,8 @@ namespace Geex.Extensions.Settings.Requests
         JsonNode? Value, bool IsSet, SettingWriteTarget? WriteTarget, string? RestoreRevision)
     {
         public SettingValueFormat ValueFormat => Name.ValueFormat;
+        public SettingScopeEnumeration[] ValidScopes => Name.ValidScopes;
+        public bool CanRestoreTenantInheritance => RestoreRevision != null;
     }
 
     public record GetSettingsRequest : IRequest<IQueryable<ManagedSetting>>
