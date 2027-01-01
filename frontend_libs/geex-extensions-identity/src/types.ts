@@ -29,6 +29,8 @@ export interface UserOrgMembership extends OrgSummary {
 }
 
 export interface User {
+  /** pims 旧契约：头像地址（由 avatarFile.url 映射）。 */
+  avatar?: string | null;
   id: string;
   orgs: UserOrgMembership[];
   isEnable: boolean;

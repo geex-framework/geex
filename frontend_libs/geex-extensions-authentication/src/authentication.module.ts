@@ -84,6 +84,8 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
       pendingKind = kind;
       const operation: Promise<void> = loadUserData(kind === "userCache").then(profile => {
         if (pending !== operation) return pending;
+        // pims 旧契约：头像字段从 avatarFile.url 映射到 avatar（header-user 等组件按 avatar 取值）。
+        if (profile) (profile as User & { avatar?: string | null }).avatar = profile.avatarFile?.url ?? null;
         user.set(profile ?? null);
         authenticated = profile !== undefined;
         initialized = true;
@@ -102,5 +104,5 @@ export function createAuthenticationModule(injector: Injector): AuthenticationMo
     if (authenticated === false && oauth.hasValidAccessToken()) await init(true);
   }
 
-  return { init, user: guardedSignal(user, () => initialized) };
+  return { init, user: guardedSignal(user, () => initialized), loadUserData };
 }
