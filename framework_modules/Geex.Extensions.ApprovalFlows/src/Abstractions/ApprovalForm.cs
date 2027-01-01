@@ -67,7 +67,7 @@ public static class ApprovalFormValidation
             }
         }
         if (users.Count != ids.Count)
-            throw new UserFriendlyException("流程人员须为当前租户的启用账号, 请核实登录账号和所选人员.");
+            throw new UserFriendlyException("所选人员不存在或已停用, 请重新选择.");
         if (orgCode != null && users.Any(x => x.Id != GeexConstants.SuperAdminId && !x.OrgCodes.Contains(orgCode)))
             throw new UserFriendlyException("所选人员无权访问流程所属组织, 请重新选择具有该组织访问权的人员.");
     }

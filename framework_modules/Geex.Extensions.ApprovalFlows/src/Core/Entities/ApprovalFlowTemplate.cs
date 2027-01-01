@@ -39,8 +39,12 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
     public List<ApprovalFlowFormField> FormFields { get; set; } = [];
 
     internal static ApprovalFlowTemplate RequireVisible(IUnitOfWork work, string id)
-        => work.Query<ApprovalFlowTemplate>().GetById(id)
+    {
+        // pims 兼容：按显式 templateId 发起流程时不因模板所属组织限制隐藏模板（模板列表仍按组织过滤）。
+        using var _ = work.DbContext.DisableDataFilters(typeof(IOrgFilteredEntity));
+        return work.Query<ApprovalFlowTemplate>().GetById(id)
             ?? throw new UserFriendlyException("审批流模板不存在或无权访问.");
+    }
 
     internal void RequireRevision(string? revision)
     {
@@ -69,15 +73,8 @@ public partial class ApprovalFlowTemplate : Entity<ApprovalFlowTemplate>, ITenan
             throw new UserFriendlyException("审批节点标识重复, 请重新配置模板.");
 
         var orgCode = data.OrgCode ?? data.Organization?.Code;
-        var users = nodes.Select(x => x.AuditUserId).Concat(nodes.SelectMany(x => x.CarbonCopyUserIds));
-        if (orgCode != null)
-        {
-            var actor = work.GetCurrentUser()?.UserId;
-            if (string.IsNullOrEmpty(actor)) throw new UserFriendlyException("请登录后维护组织审批模板.");
-            users = users.Append(actor);
-        }
+        // pims 兼容：模板维护阶段不校验默认审批人的存在性或组织归属，人员有效性/组织校验在流程发起/提交时执行。
         if (data.Organization != null) work.RequireOrganizationReference(data.Organization, OrgCode);
-        ApprovalFormValidation.Users(work, users, orgCode);
 
         Tags = data.Tags?.Distinct().ToList() ?? [];
         FormFields = fields.Select(x => x.Copy()).ToList();
