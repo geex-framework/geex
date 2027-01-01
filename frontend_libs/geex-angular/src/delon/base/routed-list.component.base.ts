@@ -48,7 +48,7 @@ export abstract class RoutedListComponent<
   abstract columns?: any;
   total = signal(0);
   readonly selection = new GeexListSelection<GeexHint<TDto>>((pi, ps) =>
-    this.loadPage({ ...this.params(), pi, ps }),
+    this.loadPage ? this.loadPage({ ...this.params(), pi, ps }) : Promise.resolve({ items: this.data(), totalCount: this.total() }),
     undefined,
     () => this.rejectPage(this.data()),
   );
@@ -145,7 +145,7 @@ export abstract class RoutedListComponent<
   }
 
   protected sortDirection(key: string): SortDirection | undefined {
-    return this.params().sort?.find(order => Object.hasOwn(order, key))?.[key];
+    return this.params().sort?.find((order: Record<string, SortDirection>) => Object.hasOwn(order, key))?.[key];
   }
 
   /** Keep the unique tie-breaker in the offset query, separate from the user's sort in the URL. */
@@ -308,7 +308,7 @@ export abstract class RoutedListComponent<
       const thisSort = sorts.find((x: string[]) => x[0] == thisSortName);
       if (thisSort) sorts = sorts.filter((x: string[]) => x !== thisSort);
       sorts.push(thisSort);
-      const sortObj = Object.fromEntries(sorts.filter((x: string[] | undefined): x is string[] => !!x && x[0] !== "").map(x => [x[0], x[1]]));
+      const sortObj = Object.fromEntries(sorts.filter((x: string[] | undefined) => !!x && x[0] !== "").map((x: string[]) => [x[0], x[1]]));
       this.paramsForm.patchValue({ sort: sortObj } as any);
       this.refresh();
       return;
