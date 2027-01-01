@@ -28,7 +28,7 @@ public class AuthorizationTypeInterceptor : TypeInterceptor
             var name = type.RuntimeType.Name.ToCamelCase();
             if (!permissions.Contains(name)) continue;
             var required = permissions[name].ToHashSet();
-            foreach (var field in type.Fields.Where(x => required.Contains(x.Name)))
+            foreach (var field in type.Fields.Where(x => required.Contains(x.Name) && !x.ContextData.ContainsKey("Geex.Identity.DynamicDeletePermission")))
                 ObjectFieldDescriptor.From(context.DescriptorContext, field).Authorize($"*_{name}_{field.Name}");
         }
 

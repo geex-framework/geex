@@ -15,12 +15,15 @@ namespace Geex.Extensions.Identity.Core
             : base(PredicateBuilder.New<IOrgFilteredEntity>(entity =>
                 entity.OrgCode == null ||
                 (legacy != null && legacy.Enabled && currentUser.UserId == GeexConstants.SuperAdminId) ||
-                VisibleCodes(currentUser, tenant.Value).Contains(entity.OrgCode)), null)
+                VisibleCodes(currentUser, tenant.Value, legacy != null && legacy.Enabled).Contains(entity.OrgCode)), null)
         {
         }
 
-        private static string[] VisibleCodes(ICurrentUser user, ICurrentTenant? tenant)
-            => (user.ClaimsIdentity?.FindTenantCode() ?? "") == (tenant?.Code ?? "")
-                ? user.GetOrgCodes() ?? [] : [];
+        private static string[] VisibleCodes(ICurrentUser user, ICurrentTenant? tenant, bool legacy)
+        {
+            var claimTenant = user.ClaimsIdentity?.FindTenantCode();
+            if (legacy && string.IsNullOrEmpty(claimTenant)) return user.GetOrgCodes() ?? [];
+            return (claimTenant ?? "") == (tenant?.Code ?? "") ? user.GetOrgCodes() ?? [] : [];
+        }
     }
 }

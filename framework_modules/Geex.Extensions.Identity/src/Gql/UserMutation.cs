@@ -15,27 +15,37 @@ namespace Geex.Extensions.Identity.Gql
 {
     public sealed class UserMutation : MutationExtension<UserMutation>
     {
-        public Task<bool> DeleteUser(string[]? ids = null, RevisionTarget[]? targets = null)
+        public async Task<bool> DeleteUser(string[]? ids = null, RevisionTarget[]? targets = null)
         {
-            if (ids == null) return _uow.DeleteReviewedAsync<User>(targets ?? []);
+            if (_legacyIdentityBehavior?.Enabled == true)
+                await _uow.RequirePermission(ids == null ? IdentityPermission.UserPermission.Delete : IdentityPermission.UserPermission.Edit);
+            if (ids == null) return await _uow.DeleteReviewedAsync<User>(targets ?? []);
             var users = _uow.LoadReviewed<User>(ids.Select(id => new RevisionTarget(id, null)).ToArray());
-            return _uow.DeleteReviewedAsync<User>(users.Select(user => new RevisionTarget(user.Id, user.Revision)).ToArray());
+            return await _uow.DeleteReviewedAsync<User>(users.Select(user => new RevisionTarget(user.Id, user.Revision)).ToArray());
         }
 
         protected override void Configure(IObjectTypeDescriptor<UserMutation> descriptor)
         {
             base.Configure(descriptor);
             descriptor.Field(x => x.Register(default!)).AllowAnonymous();
+            if (_legacyIdentityBehavior?.Enabled == true)
+            {
+                var delete = descriptor.Field(x => x.DeleteUser(default!));
+                delete.Authorize();
+                delete.Extend().Definition.ContextData["Geex.Identity.DynamicDeletePermission"] = true;
+            }
             descriptor.Field(x => x.ChangeOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
             descriptor.Field(x => x.TransferOrganizationMembers(default!)).Authorize(IdentityPermission.UserPermission.AssignOrgs);
         }
 
         private readonly IUnitOfWork _uow;
         private readonly ICurrentUser _currentUser;
-        public UserMutation(IUnitOfWork uow, ICurrentUser currentUser)
+        private readonly LegacyIdentityBehaviorOptions? _legacyIdentityBehavior;
+        public UserMutation(IUnitOfWork uow, ICurrentUser currentUser, LegacyIdentityBehaviorOptions? legacyIdentityBehavior = null)
         {
             this._uow = uow;
             this._currentUser = currentUser;
+            this._legacyIdentityBehavior = legacyIdentityBehavior;
         }
         public async Task<bool> AssignRoles(AssignRoleRequest request) => await _uow.Request(request);
         public async Task<bool> AssignOrgs(AssignOrgRequest request) => await _uow.Request(request);
