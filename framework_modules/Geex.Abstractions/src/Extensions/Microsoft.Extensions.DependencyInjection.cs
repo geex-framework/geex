@@ -85,9 +85,10 @@ namespace Microsoft.Extensions.DependencyInjection
 
         public static IRequestExecutorBuilder EnsureGqlTypes(this IRequestExecutorBuilder schemaBuilder)
         {
-            var rootTypes = schemaBuilder.Services.Where(x => x.ServiceType == typeof(ObjectTypeExtension)).ToList();
-            schemaBuilder.Services.RemoveAll<ObjectTypeExtension>();
-            schemaBuilder.Services.Add(rootTypes.Where(x => x.ImplementationType != null).Select(x => new ServiceDescriptor(x.ImplementationType!, x.ImplementationType!, ServiceLifetime.Scoped)));
+            // 只迁移类型注册（ImplementationType），匿名实例扩展（ImplementationInstance）原样留在 services 中供 DI 解析。
+            var rootTypes = schemaBuilder.Services.Where(x => x.ServiceType == typeof(ObjectTypeExtension) && x.ImplementationType != null).ToList();
+            foreach (var descriptor in rootTypes) schemaBuilder.Services.Remove(descriptor);
+            schemaBuilder.Services.Add(rootTypes.Select(x => new ServiceDescriptor(x.ImplementationType!, x.ImplementationType!, ServiceLifetime.Scoped)));
             foreach (var serviceDescriptor in rootTypes)
             {
                 if (serviceDescriptor.ImplementationType != null)
