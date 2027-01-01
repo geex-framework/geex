@@ -8,8 +8,17 @@ using Geex.Extensions.Authorization;
 
 namespace Geex.Extensions.Identity.Core.Handlers
 {
-    public sealed class RoleHandler(IUnitOfWork work) : IRequestHandler<CopyRoleRequest, IRole>
+    public sealed class RoleHandler(IUnitOfWork work) : IRequestHandler<CopyRoleRequest, IRole>, IRequestHandler<CreateRoleRequest, IRole>
     {
+        /// <summary>pims 旧契约：创建角色（V11 构造不含 IsDefault 时单独赋值）。</summary>
+        public Task<IRole> Handle(CreateRoleRequest request, CancellationToken cancellationToken)
+        {
+            var role = new Role(request.RoleCode, request.RoleName, request.IsStatic ?? false);
+            if (request.IsDefault.HasValue) role.IsDefault = request.IsDefault.Value;
+            Uow.Attach(role);
+            return Task.FromResult<IRole>(role);
+        }
+
         public async Task<IRole> Handle(CopyRoleRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();

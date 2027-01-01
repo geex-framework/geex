@@ -18,6 +18,14 @@ public static class RbacEnforcerPimsCompatExtensions
     public static List<string> GetImplicitPermissionsForUser(this IRbacEnforcer enforcer, string userId)
         => enforcer.GetPermissions(userId);
 
+    /// <summary>pims 旧签名：为用户追加角色（与既有角色取并集后写回）。</summary>
+    public static Task<bool> AddRolesForUserAsync(this IRbacEnforcer enforcer, string userId, IEnumerable<string> roleIds)
+    {
+        enforcer.SetRoles(userId, enforcer.GetRolesForUser(userId).Union(roleIds).ToList());
+        enforcer.Reload();
+        return Task.FromResult(true);
+    }
+
     /// <summary>pims 旧签名：按当前授权快照复核后全量写入用户直接权限。</summary>
     public static Task SetPermissionsAsync(this IRbacEnforcer enforcer, string userId, IEnumerable<string> permissionValues)
     {

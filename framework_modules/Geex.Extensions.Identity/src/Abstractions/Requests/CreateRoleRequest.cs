@@ -1,9 +1,10 @@
 using System.Collections.Generic;
 using HotChocolate;
+using MediatX;
 
 namespace Geex.Extensions.Identity.Requests
 {
-    public sealed record CreateRoleRequest
+    public sealed record CreateRoleRequest : IRequest<IRole>
     {
         public string RoleCode { get; set; }
         public string RoleName { get; set; }

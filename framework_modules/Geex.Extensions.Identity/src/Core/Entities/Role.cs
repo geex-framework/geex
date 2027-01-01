@@ -24,7 +24,7 @@ namespace Geex.Extensions.Identity.Core.Entities
     {
         public string Revision { get; set => field = value ?? ""; } = "";
 
-        public string Name { get; private set; }
+        public string Name { get; set; }
         public string Code { get; private set; }
         public string? Description { get; set; }
 

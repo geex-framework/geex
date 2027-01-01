@@ -93,7 +93,7 @@ public partial class Org : Entity<Org>, IOrg, ITenantImpactMember
     /// <summary>
     ///     编码
     /// </summary>
-    public string Code { get; private set; }
+    public string Code { get; set; }
 
     // 仅新建和改码时纳入唯一索引, 旧组织的重复编码由操作前的歧义检查处理.
     [BsonElement, BsonIgnoreIfNull]
