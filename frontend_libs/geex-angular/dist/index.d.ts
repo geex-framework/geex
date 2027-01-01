@@ -1,7 +1,7 @@
 import * as _angular_core from '@angular/core';
 import { WritableSignal, Signal, Injector, Provider, InjectionToken, EnvironmentProviders, DestroyRef, ChangeDetectorRef, TemplateRef, DoCheck, OnInit, OnDestroy, Type, ExtendedSignal, CreateSignalOptions } from '@angular/core';
 import { HttpContextToken, HttpContext, HttpInterceptor, HttpRequest, HttpResponseBase, HttpHandler, HttpHeaders, HttpEvent } from '@angular/common/http';
-import { InMemoryCache, TypePolicies, ApolloLink, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
+import { TypePolicies, ApolloLink, InMemoryCache, ApolloClient, OperationVariables, TypedDocumentNode } from '@apollo/client';
 import { ApolloBase, Apollo, TypedDocumentNode as TypedDocumentNode$1 } from 'apollo-angular';
 import { HttpLink } from 'apollo-angular/http';
 import * as rxjs from 'rxjs';
@@ -15,7 +15,7 @@ import * as _delon_theme from '@delon/theme';
 import { AlainI18NService, ModalHelper, TitleService, Menu } from '@delon/theme';
 import { DocumentNode } from 'graphql';
 import { NzNotificationService } from 'ng-zorro-antd/notification';
-import { CanMatchFn, Router, ActivatedRoute, NavigationExtras, UrlTree, CanDeactivateFn, Params, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Routes, Data, Route, NavigationEnd } from '@angular/router';
+import { CanMatchFn, Router, NavigationExtras, UrlTree, ActivatedRoute, CanDeactivateFn, Params, ActivatedRouteSnapshot, DetachedRouteHandle, RouteReuseStrategy, Routes, Data, Route, NavigationEnd } from '@angular/router';
 import { ACLService, ACLCanType } from '@delon/acl';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { Location } from '@angular/common';
@@ -1074,7 +1074,7 @@ declare abstract class RoutedComponent<TParams extends {}> extends BusinessCompo
     protected buildParamsForm(defaults: TParams): TypedFormGroup<TParams>;
     protected decodeQueryParam(raw: string, defaultValue?: unknown, type?: "string"): unknown;
     resolve({ pathParams, queryParams, fragment }: RouteParams): Promise<TParams>;
-    refresh(): Promise<boolean>;
+    refresh(): any;
     protected navigateWithParams(params: TParams): Promise<boolean>;
     reset(): void;
     abstract onRouted(params: TParams): void | Promise<void>;
@@ -1156,8 +1156,10 @@ type ListSort = Record<string, SortDirection>[];
 declare class ListPageParams<T> {
     pi?: number;
     ps?: number;
-    sort?: ListSort | null;
+    sort?: any;
 }
+/** pims 旧批量操作契约：按实体类型拼接 submit/approve 等审批变更（保留给既有业务页面）。 */
+type BatchOperationName = "delete" | "approve" | "submit" | "unApprove" | "unSubmit";
 declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>, TDto extends GeexHint<{
     id?: string;
 }>> extends RoutedComponent<TParams> {
@@ -1165,10 +1167,10 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     abstract columns?: any;
     total: _angular_core.ExtendedWritableSignal<number>;
     readonly selection: GeexListSelection<GeexHint<TDto>>;
-    readonly selectedData: _angular_core.Signal<GeexHint<TDto>[]>;
+    readonly selectedData: _angular_core.WritableSignal<GeexHint<TDto>[]>;
     readonly allSelected: _angular_core.Signal<boolean>;
     constructor();
-    protected abstract loadPage(params: TParams): Promise<GeexListPage<TDto>>;
+    protected loadPage?(params: TParams): Promise<GeexListPage<TDto>>;
     protected readonly pageConflict: GeexEditConflict;
     protected changeBusy(): boolean;
     protected checkDataChange(current?: () => boolean): Promise<void>;
@@ -1195,7 +1197,7 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
     };
     reset(): void;
     search(): void;
-    refresh(): Promise<boolean>;
+    refresh(): any;
     onAllChecked(value: boolean): void;
     onItemChecked(data: TDto, checked: boolean): void;
     tableChange(args: STChange): Promise<void>;
@@ -1213,6 +1215,15 @@ declare abstract class RoutedListComponent<TParams extends ListPageParams<TDto>,
         rows?: TDto[];
         title: string;
     }): Promise<boolean>;
+    protected batchOperation(operation: BatchOperationName, entityType: string, remark?: string): Promise<boolean>;
+    private batchOperationDocument;
+    private pimsBatchOperation;
+    protected filterBatchIds(operation: BatchOperationName, selectedData: Array<GeexHint<TDto>>): {
+        ids: any[];
+        error?: string;
+    };
+    protected buildBatchMutation(operation: BatchOperationName, entityType: string): string;
+    protected confirmBatch(operation: BatchOperationName, apiName: string, ids: any[], remark?: string): Promise<boolean>;
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<RoutedListComponent<any, any>, never>;
     static ɵcmp: _angular_core.ɵɵComponentDeclaration<RoutedListComponent<any, any>, "ng-component", never, {}, {}, never, never, true, never>;
 }
@@ -1232,6 +1243,8 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
 }, TEditSchema extends object = object> extends RoutedComponent<TParams> {
     readonly editConflict: GeexEditConflict;
     entity?: GeexHint<TEntity>;
+    /** pims 旧契约：表单原始快照（用于脏检查与关闭时重置）。 */
+    originalValue?: TEditSchema;
     private readonly currentForm;
     get entityForm(): GeexTypedFormGroup<TEditSchema> | undefined;
     set entityForm(form: GeexTypedFormGroup<TEditSchema> | undefined);
@@ -1240,6 +1253,8 @@ declare abstract class RoutedEditComponent<TParams extends GeexHint<{
     private originKey?;
     readonly canLeave: () => Promise<boolean>;
     constructor();
+    /** pims 旧契约：返回（reload 时关闭当前页签并回源刷新）。 */
+    back(reload?: boolean): Promise<void>;
     protected beforeOnRouted(): void;
     protected bindForm(form: GeexTypedFormGroup<TEditSchema>): void;
     private awaitingCommit?;
@@ -1517,6 +1532,7 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
     pi: _angular_core.InputSignal<number>;
     ps: _angular_core.InputSignal<number>;
     readonly selection: _angular_core.InputSignal<GeexListSelection<any>>;
+    readonly selectedCountInput: _angular_core.InputSignal<number | null | undefined>;
     readonly selectedCount: _angular_core.Signal<number>;
     protected readonly canAct: _angular_core.Signal<boolean>;
     multiSort: _angular_core.InputSignal<boolean>;
@@ -1555,7 +1571,7 @@ declare class ListPageLayoutComponent extends GeexPageLayout {
     get refreshLabel(): string;
     constructor();
     static ɵfac: _angular_core.ɵɵFactoryDeclaration<ListPageLayoutComponent, never>;
-    static ɵcmp: _angular_core.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selection": { "alias": "selection"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "page": { "alias": "page"; "required": false; "isSignal": true; }; "scroll": { "alias": "scroll"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["projected"], ["[filters]", "[listNotice]", "[tableSummary]", "[selectedActions]", "[tableActions]", "st,nz-table", "[listExtra]"], true, never>;
+    static ɵcmp: _angular_core.ɵɵComponentDeclaration<ListPageLayoutComponent, "list-page-layout", never, { "loading": { "alias": "loading"; "required": false; "isSignal": true; }; "total": { "alias": "total"; "required": false; "isSignal": true; }; "data": { "alias": "data"; "required": false; "isSignal": true; }; "columns": { "alias": "columns"; "required": false; "isSignal": true; }; "pi": { "alias": "pi"; "required": false; "isSignal": true; }; "ps": { "alias": "ps"; "required": false; "isSignal": true; }; "selection": { "alias": "selection"; "required": false; "isSignal": true; }; "selectedCountInput": { "alias": "selectedCount"; "required": false; "isSignal": true; }; "multiSort": { "alias": "multiSort"; "required": false; "isSignal": true; }; "page": { "alias": "page"; "required": false; "isSignal": true; }; "scroll": { "alias": "scroll"; "required": false; "isSignal": true; }; }, { "tableChange": "tableChange"; "refresh": "refresh"; }, ["projected"], ["[filters]", "[listNotice]", "[tableSummary]", "[selectedActions]", "[tableActions]", "st,nz-table", "[listExtra]"], true, never>;
 }
 
 /** Delon's XlsxService checks the global before falling back to its CDN. */
@@ -2008,8 +2024,8 @@ declare global {
  */
 declare function bindGeexGlobal(): void;
 
-declare const exports$1: Record<string, any>;
+declare const exports: Record<string, any>;
 
-export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexModuleActivation, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RECONCILED_CREATE, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, moduleEnabledGuard, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports$1 as rison };
-export type { DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexMutationContext, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, TenantIssue, UiModule, WritableDeepSignal };
+export { BusinessComponentBase, DebuggerBlockerService, DetailPageLayoutComponent, EditLoadErrorComponent, EditPageLayoutComponent, ExtensionModule, GEEX_AFTER_LOGIN_NAVIGATE, GEEX_API_BASE_URL, GEEX_APOLLO_CACHE, GEEX_APOLLO_TYPE_POLICY_CONTRIBUTIONS, GEEX_APP_MENU_SETTING, GEEX_APP_NAME_SETTING, GEEX_APP_PERMISSION, GEEX_BLOCK_DEBUGGER, GEEX_CANCEL_AUTHENTICATION_DOCUMENT, GEEX_DEFAULT_HTTP_STATUS_MESSAGES, GEEX_DEFAULT_MENUS, GEEX_EXCEPTION_403_PROFILE_LABEL, GEEX_EXCEPTION_403_PROFILE_PATH, GEEX_EXCEPTION_500_PATH, GEEX_EXCEPTION_LOGIN_PATH, GEEX_HTTP_STATUS_MESSAGES, GEEX_I18N, GEEX_I18N_PACKS, GEEX_I18N_SERVICE, GEEX_LOCALIZATION_DATA_SETTING, GEEX_LOCALIZATION_LANGUAGE_SETTING, GEEX_LOGIN_PATH, GEEX_MENU_CONTRIBUTIONS, GEEX_MOBILE_PATH_SUFFIX, GEEX_MODULE_CONTRIBUTIONS, GEEX_PROFILE_LABEL, GEEX_PROFILE_PATH, GEEX_SESSION_TERMINATED_COPY, GEEX_STARTUP_OPTIONS, GEEX_SUPER_ADMIN_USER_ID, GEEX_TAB_DEFAULTS, Geex, GeexAuthLogin, GeexAuthLogout, GeexDataChanges, GeexEditConflict, GeexExceptionPageComponent, GeexFieldTextDirective, GeexFilterBarComponent, GeexHttpInterceptor, GeexI18nService, GeexListSelection, GeexModuleActivation, GeexMutation, GeexOAuthStorage, GeexPageHeaderComponent, GeexReuseTabService, GeexReuseTabStrategy, GeexRouter, GeexStartupService, GeexSubscriptionConnection, GeexTabMenuDirective, GeexTabPolicy, GeexTabService, GeexTabsDirective, GeexTranslateLoader, I18N, GeexI18nService as I18NService, ListPageLayoutComponent, ListPageParams, ModalComponentBase, RECONCILED_CREATE, RoutedComponent, RoutedEditComponent, RoutedListComponent, SILENT_REQUEST, SilentApollo, TreeTableComponentBase, applyEnvironmentOverrides, assert, assertIsArray, assertIsDefined, assertIsNotArray, bindGeexGlobal, canLeaveGeexEdit, canLeaveGeexForms, cancelAuthenticationMutation, changedFields, computedAsync, configGeex, confirmDiscard, createGeexGraphqlErrorLink, createGeexHttpApolloOptions, createGeexInMemoryCache, createGeexSilentContextLink, createGeexUploadHttpLink, createGeexUriLink, createGeexWsApolloOptions, createUiModule, deepProxy, deepSignal, extract, geex, geexApolloDefaultOptions, geexDefaultTypePolicies, geexExceptionRoutes, geexTabKey, geexTabPath, guardedSignal, injectGeexCanLeave, injectGeexListRefresh, isGeexConflict, isGeexSilentOperation, isRecord, isRouteActive, loadEnvironmentOverrides, loadXlsx, mergeGeexI18nPacks, moduleEnabledGuard, passwordDigest, provideGeexApollo, provideGeexApolloTypePolicies, provideGeexCommon, provideGeexDelonBase, provideGeexExtensions, provideGeexHttp, provideGeexI18n, provideGeexMenus, provideGeexModuleContribution, provideGeexStartup, registerModalForm, requireListPage, exports as rison };
+export type { BatchOperationName, DeepSignal, GeexApolloCacheOptions, GeexApolloLinkOptions, GeexApolloTypePolicyContribution, GeexAppPermission, GeexCloseTabOptions, GeexConflict, GeexDelonProvideOptions, GeexEnvironmentOverridesOptions, GeexExtensions, GeexFieldChange, GeexFieldText, GeexGraphqlErrorHandler, GeexHint, GeexHttpProvideOptions, GeexI18n, GeexI18nProvideOptions, GeexListPage, GeexMenuContribution, GeexMenuContributionContext, GeexMenuItem, GeexModule, GeexModuleContribution, GeexModuleContributionContext, GeexModuleMap, GeexModules, GeexMutationContext, GeexOverrides, GeexReuseTabOptions, GeexSessionTerminatedCopy, GeexStartupI18nAdapter, GeexStartupOptions, GeexTabCached, GeexTabDefaults, GeexTabOptions, GeexTabReuse, GeexTypePolicies, GeexTypedFormGroup, IdentityClaims, LangObject, PropertyAccessType, ProvideGeexApolloOptions, RouteParams, RouteParamsMappings, SubscriptionConnectionState, TenantIssue, UiModule, WritableDeepSignal };
 //# sourceMappingURL=index.d.ts.map
