@@ -225,11 +225,10 @@ public sealed class RbacEnforcer : IRbacEnforcer
     private void SetReviewedPermissions<T>(T target, AuthorizeRequest request)
         where T : ITenantFilteredEntity, IRevisioned
     {
-        if (string.IsNullOrWhiteSpace(request.PermissionRevision))
-            throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请先核对授权.");
         var scope = PermissionScope.ForTenant(_uow, target.TenantCode);
         var before = DirectRules(target.Id);
-        if (request.PermissionRevision != ReadGrants(target, scope, before).Revision)
+        // pims 兼容：旧调用不传 PermissionRevision 时不做快照断言（提交期仍有乐观锁）；传入时才比对。
+        if (!string.IsNullOrWhiteSpace(request.PermissionRevision) && request.PermissionRevision != ReadGrants(target, scope, before).Revision)
             throw new WriteConflictException(WriteConflictReason.RevisionChanged, "授权对象或可分配权限已变化, 请刷新后重新核对.", "allowedPermissions");
         SetPermissions(target, request.AllowedPermissions, scope, before);
     }

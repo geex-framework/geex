@@ -99,7 +99,11 @@ namespace Geex.Extensions.Identity.Core.Handlers
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请选择成员.");
             var ids = targets.Select(x => x.Id).Distinct().ToArray();
             var users = Uow.VisibleUsers(Actor).Where(x => ids.Contains(x.Id)).ToList();
-            users.RequireRevisions(targets);
+            // pims 兼容：旧 UserIds 调用无快照版本时以当前版本补齐（提交期仍有乐观锁）。
+            var reviewed = users.Select(user => new RevisionTarget(user.Id,
+                targets.FirstOrDefault(t => t.Id == user.Id && !string.IsNullOrWhiteSpace(t.Revision))?.Revision
+                    ?? user.Revision ?? "")).ToList();
+            users.RequireRevisions(reviewed);
             return users;
         }
 

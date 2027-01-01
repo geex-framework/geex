@@ -8,7 +8,8 @@ namespace Geex.Extensions.Authorization.Requests
     {
         public AuthorizeTargetType AuthorizeTargetType { get; set; }
         public List<AppPermission> AllowedPermissions { get; set; }
-        public required string PermissionRevision { get; set; }
+        /// <summary>可选：授权快照版本。pims 旧调用不传时不做快照断言（提交期仍有乐观锁）。</summary>
+        public string? PermissionRevision { get; set; }
         /// <summary>
         /// 授权目标:
         /// 用户or角色id
