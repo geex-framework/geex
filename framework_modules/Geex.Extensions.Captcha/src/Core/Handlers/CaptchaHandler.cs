@@ -144,10 +144,10 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
     {
         cancellationToken.ThrowIfCancellationRequested();
         // pims 保留：BypassValidation 时验证直接通过（开发/测试）。
-        if (_options.BypassValidation) return Task.FromResult(true);
+        if (_options.BypassValidation) return true;
         // LockRelease 用一条原子操作比较完整凭据并删除. 输入不匹配时保留原有效期, 允许纠正.
         var provider = CaptchaRoute.AuthenticationProvider(purpose) ?? uow.BusinessProvider(purpose);
-        if (provider == null) return Task.FromResult(false);
+        if (provider == null) return false;
         var released = await _database.LockReleaseAsync(CacheKey(provider, key), Challenge(Tenant, purpose, provider, subject, code));
         if (!released && provider == CaptchaProvider.Image && !string.IsNullOrEmpty(subject))
             // 兼容旧版未绑定账号主体的图片验证码（subject 为空串）。
