@@ -214,7 +214,7 @@ public sealed class IdentityMembershipTests(TestApplicationFactory factory) : Te
         var copy = edit.Query<IUser>().AsNoTracking().Single(x => x.Id == userId);
         Assert.NotSame(tracked, copy);
         string[] replacement = assigned ? [] : [roleId];
-        var failure = Record.Exception(() => copy.AssignRoles(replacement));
+        var failure = await Record.ExceptionAsync(() => copy.AssignRoles(replacement));
         await edit.SaveChanges();
 
         using var read = RootService.CreateScope();
@@ -249,7 +249,7 @@ public sealed class IdentityMembershipTests(TestApplicationFactory factory) : Te
         var tracked = edit.Query<IUser>().Single(x => x.Id == user.Id);
         var copy = edit.Query<IUser>().AsNoTracking().Single(x => x.Id == user.Id);
         Assert.NotSame(tracked, copy);
-        var failure = Record.Exception(() => copy.AssignOrgs(org.Code));
+        var failure = await Record.ExceptionAsync(() => copy.AssignOrgs(org.Code));
         await edit.SaveChanges();
 
         using var read = RootService.CreateScope();

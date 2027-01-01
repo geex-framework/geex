@@ -1,4 +1,4 @@
-import { afterRenderEffect, Component, computed, contentChild, ElementRef, inject, input, output, signal, viewChild, ViewEncapsulation } from "@angular/core";
+import { afterRenderEffect, Component, computed, contentChild, ElementRef, inject, Input, input, output, signal, viewChild, ViewEncapsulation } from "@angular/core";
 import { STChange, STColumn, STComponent, STData, STModule, STPage } from "@delon/abc/st";
 import { XlsxService } from "@delon/abc/xlsx";
 import { NzMessageService } from "ng-zorro-antd/message";
@@ -96,7 +96,12 @@ export class ListPageLayoutComponent extends GeexPageLayout {
   pi = input(1);
   ps = input(10);
   readonly selection = input(new GeexListSelection());
-  readonly selectedCount = computed(() => this.selection().rows().length);
+  // pims 兼容：保留 selectedCount 可选输入覆盖（既有页面按此绑定），未传入时仍按选择集行数派生。
+  private readonly selectedCountOverride = signal<number | null>(null);
+  @Input({ alias: "selectedCount" }) set selectedCountInput(value: number | null) {
+    this.selectedCountOverride.set(value);
+  }
+  readonly selectedCount = computed(() => this.selectedCountOverride() ?? this.selection().rows().length);
   protected readonly canAct = computed(() => this.selectedCount() > 0 && !this.loading() && !this.selection().busy());
   multiSort = input(true);
   private readonly builtIn = viewChild(STComponent);

@@ -21,8 +21,8 @@ const GQL_CREATE_BLOB_OBJECT: TypedDocumentNode<{ createBlobObject: BlobAttachme
 `;
 
 const GQL_DELETE_BLOB_OBJECT: TypedDocumentNode<{ deleteBlobObject: boolean }, DeleteBlobVariables> = gql`
-  mutation deleteBlobObject($ids: [String!]!) {
-    deleteBlobObject(ids: $ids)
+  mutation deleteBlobObject($request: DeleteBlobObjectRequest!) {
+    deleteBlobObject(request: $request)
   }
 `;
 
@@ -37,6 +37,7 @@ export function createBlobStorageModule(
   const apollo = () => injector.get(Apollo);
   return {
     defaultStorageType: config.defaultStorageType,
+    createDocument: GQL_CREATE_BLOB_OBJECT,
     create: async (variables, context) => {
       const result = await firstValueFrom(
         apollo().mutate({

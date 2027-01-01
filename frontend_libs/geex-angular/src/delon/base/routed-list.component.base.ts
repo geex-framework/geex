@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from "@angular/core";
+import { Component, computed, inject, linkedSignal, signal } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { GeexTabPolicy } from "../router/geex-tab-policy";
 import { ListInvalidation } from "../router/geex-tab.service";
@@ -52,7 +52,9 @@ export abstract class RoutedListComponent<
     undefined,
     () => this.rejectPage(this.data()),
   );
-  readonly selectedData = computed(() => this.loading() || this.selection.busy() ? [] : this.selection.rows());
+  // pims 兼容：selectedData 需要可写（既有页面在 stChange 中 selectedData.set 维护勾选），
+  // linkedSignal 兼具 computed 派生与 set 能力，V11 selection.rows() 依赖变化时仍自动重算。
+  readonly selectedData = linkedSignal(() => this.loading() || this.selection.busy() ? [] : this.selection.rows());
   readonly allSelected = computed(() => {
     const selected = new Set(this.selectedData().map(row => row.id ?? row));
     return this.data().length > 0 && this.data().every(row => selected.has(row.id ?? row));
