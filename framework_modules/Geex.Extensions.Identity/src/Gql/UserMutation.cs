@@ -53,7 +53,7 @@ namespace Geex.Extensions.Identity.Gql
         public async Task<bool> TransferOrganizationMembers(TransferOrganizationMembersRequest request) => await _uow.Request(request);
         public async Task<IUser> EditUser(EditUserRequest request)
         {
-            await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.Organizations.HasValue);
+            await _uow.RequireAssignmentPermissions(request.RoleIds.HasValue, request.Organizations.HasValue || request.OrgCodes.HasValue);
             return await _uow.EditVisibleUserAsync(_currentUser, request);
         }
 

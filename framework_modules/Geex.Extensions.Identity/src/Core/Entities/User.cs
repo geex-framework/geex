@@ -250,7 +250,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (!legacyNullsPreserve && (request.IsEnable is { HasValue: true, Value: null } ||
                 request.Claims is { HasValue: true, Value: null } ||
                 request.RoleIds is { HasValue: true, Value: null } ||
-                request.Organizations is { HasValue: true, Value: null }))
+                request.Organizations is { HasValue: true, Value: null } ||
+                request.OrgCodes is { HasValue: true, Value: null }))
                 throw new BusinessException(GeexExceptionType.ValidationFailed,
                     message: "启用状态/声明/角色/组织不能为 null, 清空集合请传 [].");
 
@@ -258,12 +259,14 @@ namespace Geex.Extensions.Identity.Core.Entities
             var claims = request.Claims;
             var roleIds = request.RoleIds;
             var organizationInput = request.Organizations;
+            var organizationCodes = request.OrgCodes;
             if (legacyNullsPreserve)
             {
                 if (isEnable is { HasValue: true, Value: null }) isEnable = default;
                 if (claims is { HasValue: true, Value: null }) claims = default;
                 if (roleIds is { HasValue: true, Value: null }) roleIds = default;
                 if (organizationInput is { HasValue: true, Value: null }) organizationInput = default;
+                if (organizationCodes is { HasValue: true, Value: null }) organizationCodes = default;
             }
 
             var email = request.Email.HasValue && request.Email.Value != Email ? request.Email.Value : null;
@@ -271,7 +274,9 @@ namespace Geex.Extensions.Identity.Core.Entities
             if (email != null || phone != null)
                 CheckContacts(work.Query<User>().InTenant(TenantCode).Where(x => x.Id != Id), email, phone);
 
-            var organizations = organizationInput.HasValue ? work.RequireSelectedOrganizations(TenantCode, organizationInput.Value!) : null;
+            var organizations = organizationInput.HasValue
+                ? work.RequireSelectedOrganizations(TenantCode, organizationInput.Value!)
+                : organizationCodes.HasValue ? work.RequireOrganizations(TenantCode, organizationCodes.Value!) : null;
             var roles = roleIds.HasValue ? work.RequireRoles(TenantCode, roleIds.Value!) : null;
             var enabled = isEnable.HasValue ? isEnable.Value!.Value : IsEnable;
             if (!enabled || request.DeactivationDate.HasValue)

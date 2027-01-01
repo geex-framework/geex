@@ -496,6 +496,19 @@ public sealed class IdentityTenantRelationsTests(TestApplicationFactory factory)
         Verify(member, member.ExtraCode);
     }
 
+    [Fact]
+    public async Task LegacyEditUserAcceptsOrgCodes()
+    {
+        var member = await Seed(Code(), Code());
+        using var client = SuperAdminClient;
+        client.DefaultRequestHeaders.Add("__tenant", member.Tenant);
+        var (result, _) = await client.PostGqlRequest(
+            "mutation($request: EditUserRequest!) { editUser(request: $request) { id } }",
+            new { request = new { id = member.Id, orgCodes = new[] { member.ExtraCode } } });
+        result["errors"].ShouldBeNull();
+        Verify(member, member.ExtraCode);
+    }
+
     [Theory]
     [InlineData("create")]
     [InlineData("pending")]
