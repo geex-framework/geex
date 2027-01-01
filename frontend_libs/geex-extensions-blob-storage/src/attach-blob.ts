@@ -2,6 +2,7 @@ import { defer, from, map, of, switchMap, type Observable } from "rxjs";
 import type { BlobStorageModule } from "./blob-storage.types";
 
 export interface BlobAttachment {
+  [key: string]: unknown;
   id: string;
   createdOn: string;
   fileName?: string | null;

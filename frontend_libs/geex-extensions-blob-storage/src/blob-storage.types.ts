@@ -20,7 +20,7 @@ export type BlobPage = {
 };
 export type CreateBlobVariables = { request: { file: File; storageType: string; md5?: string | null } };
 /** pims 旧契约：删除走 DeleteBlobObjectRequest 包装（含引用扫描开关），与后端 deleteBlobObject(request) 一致。 */
-export type DeleteBlobVariables = { request: { ids: string[]; checkReferences?: boolean } };
+export type DeleteBlobVariables = { request: { ids: string[]; checkReferences?: boolean; storageType?: string } };
 
 export interface BlobStorageModule extends GeexModule<{
   defaultStorageType: string;

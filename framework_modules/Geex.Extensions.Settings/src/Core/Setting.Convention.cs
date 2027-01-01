@@ -41,7 +41,7 @@ public partial class Setting
 
             // pims 旧契约：当前租户是否存在可删除的租户级覆盖以恢复全局继承（PIMS 设置页“恢复继承”按钮可见性）。
             descriptor.Field("canRestoreTenantInheritance").Type<NonNullType<BooleanType>>()
-                .Resolve(context => context.Service<SettingHandler>().CanRestoreTenantInheritance(context.Parent<Setting>().Name);
+                .Resolve(context => context.Service<SettingHandler>().CanRestoreTenantInheritance(context.Parent<Setting>().Name));
         }
     }
 }
