@@ -138,7 +138,8 @@ namespace Geex.Gql
             InputObjectTypeDefinition definition, Type runtimeType)
         {
             if (runtimeType.FullName is not ("Geex.Extensions.ApprovalFlows.Requests.ApproveApprovalFlowNodeRequest"
-                or "Geex.Extensions.ApprovalFlows.Requests.EditApprovalFlowRequest")) return;
+                or "Geex.Extensions.ApprovalFlows.Requests.EditApprovalFlowRequest"
+                or "Geex.Extensions.Messaging.Requests.DeleteMessageDistributionsRequest")) return;
             if (completionContext.Services.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true) return;
             var field = definition.Fields.FirstOrDefault(x => x.Name == "revision");
             if (field != null) field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
