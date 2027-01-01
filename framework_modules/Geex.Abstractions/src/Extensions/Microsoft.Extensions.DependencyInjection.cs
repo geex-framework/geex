@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -130,12 +131,22 @@ namespace Microsoft.Extensions.DependencyInjection
             return schemaBuilder;
         }
 
+        private static readonly ConditionalWeakTable<IServiceCollection, HashSet<Assembly>> PerBuilderRegisteredAssemblies = new();
+
         public static IRequestExecutorBuilder TryAddGeexAssembly(this IRequestExecutorBuilder schemaBuilder, Assembly assembly)
         {
-            if (!GeexModule.KnownModuleAssembly.AddIfNotContains(assembly))
+            // 同一进程内多个测试/应用宿主各自拥有独立的 IServiceCollection 与 SchemaBuilder；
+            // 不能因进程级静态集合已含程序集就跳过后续宿主的 ObjectTypeExtension 注册。
+            lock (schemaBuilder.Services)
             {
-                return schemaBuilder;
+                if (!PerBuilderRegisteredAssemblies.TryGetValue(schemaBuilder.Services, out var registered))
+                {
+                    registered = new HashSet<Assembly>();
+                    PerBuilderRegisteredAssemblies.Add(schemaBuilder.Services, registered);
+                }
+                if (!registered.Add(assembly)) return schemaBuilder;
             }
+            GeexModule.KnownModuleAssembly.AddIfNotContains(assembly);
 
             var assemblyName = assembly.GetName().Name;
             var refAssemblies = assembly.GetReferencedAssemblies().Where(x => x.Name.StartsWith(assemblyName));

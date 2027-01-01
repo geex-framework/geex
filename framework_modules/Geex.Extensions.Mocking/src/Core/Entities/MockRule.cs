@@ -56,7 +56,7 @@ public partial class MockRule : Entity<MockRule>, IRevisioned
 
     public void SetEnabled(bool enabled, string revision)
     {
-        this.RequireRevision(revision ?? this.Revision ?? "");
+        this.RequireRevision(revision);
         Enabled = enabled;
     }
 

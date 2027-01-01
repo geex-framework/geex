@@ -56,7 +56,10 @@ namespace Geex.Extensions.Identity.Core.Handlers
         /// <returns>Response from the request</returns>
         public virtual Task<bool> Handle(AssignRoleRequest request, CancellationToken cancellationToken)
         {
-            var users = ReviewedUsers(request.Targets);
+            var targetList = request.Targets is { Count: > 0 } || request.UserIds is not { Count: > 0 }
+                ? request.Targets
+                : request.UserIds.Select(id => new RevisionTarget(id, "")).ToList();
+            var users = ReviewedUsers(targetList);
             var roles = Uow.RequireRoles(users.MemberTenant(), request.Roles);
             foreach (var user in users)
             {

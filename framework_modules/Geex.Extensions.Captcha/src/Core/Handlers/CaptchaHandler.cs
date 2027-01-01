@@ -36,9 +36,7 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         cancellationToken.ThrowIfCancellationRequested();
         // pims 兼容：Purpose 缺省按 PasswordLogin（登录图形验证码）。
         var purpose = request.Purpose ?? CaptchaPurpose.PasswordLogin;
-        var legacyUnboundImage = request.Purpose == null && request.CaptchaProvider == CaptchaProvider.Image &&
-                                 string.IsNullOrWhiteSpace(request.UserIdentifier);
-        var subject = legacyUnboundImage ? "" : request.GetAuthenticationSubject();
+        var subject = request.GetAuthenticationSubject();
         var binding = purpose == CaptchaPurpose.PasswordReset
             ? PasswordRecovery.Subject(await PasswordRecovery.FindAccountAsync(uow, subject, cancellationToken))
             : subject;
@@ -81,6 +79,7 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         try
         {
             await StoreAsync(key, challenge);
+            await cache.SetNamedAsync(captcha, keyOverride: captcha.Key, expireIn: CaptchaLifetime, token: cancellationToken);
             // pims 保留：BypassValidation 时不真实发送短信（开发/测试免短信费用），其余流程不变。
             if (!_options.BypassValidation && !await uow.Request(new SendSmsRequest(phone!, [captcha.Code]), cancellationToken))
             {

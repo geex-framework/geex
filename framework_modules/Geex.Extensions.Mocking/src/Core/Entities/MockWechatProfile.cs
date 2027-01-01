@@ -49,7 +49,7 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>, IRevisioned
 
     public void SetEnabled(bool enabled, string revision)
     {
-        this.RequireRevision(revision ?? this.Revision ?? "");
+        this.RequireRevision(revision);
         Enabled = enabled;
     }
 

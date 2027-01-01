@@ -1,5 +1,6 @@
 
 using System.Collections.Generic;
+using HotChocolate;
 using Geex.Extensions.ApprovalFlows.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 
@@ -8,7 +9,7 @@ namespace Geex.Extensions.ApprovalFlows.Requests;
 public record CreateApprovalFlowRequest : IApprovalFlowDate
 {
     /// <summary>独立审批发起时必填. 同一次提交及其重试使用同一个 UUID.</summary>
-    public string? RequestNo { get; set; }
+    public Optional<string?> RequestNo { get; set; }
     public List<ApprovalFormValue> FormValues { get; set => field = value ?? []; } = [];
     public string Name { get; set; }
     public string? Description { get; set; }
