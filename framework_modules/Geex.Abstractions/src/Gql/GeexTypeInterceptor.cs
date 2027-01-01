@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using Geex.Gql.Extensions;
 using Geex.Gql.Types;
 
+using Microsoft.Extensions.DependencyInjection;
+
 using HotChocolate;
 using HotChocolate.Configuration;
 using HotChocolate.Language;
@@ -127,6 +129,19 @@ namespace Geex.Gql
 
             ProcessOneOfConfiguration(completionContext, definition, runtimeType);
             ProcessInputFieldDefaults(completionContext, definition, runtimeType);
+            ProcessLegacyRevisionNullability(completionContext, definition, runtimeType);
+        }
+
+        // pims 壳 3：PIMS 宿主（注册 LegacyIdentityBehaviorOptions）的 revision 输入字段按旧契约可空，
+        // 由处理器以当前实体版本补齐；Geex 宿主保持 V11 required 非空 schema（并发安全契约不变）。
+        private void ProcessLegacyRevisionNullability(ITypeCompletionContext completionContext,
+            InputObjectTypeDefinition definition, Type runtimeType)
+        {
+            if (runtimeType.FullName is not ("Geex.Extensions.ApprovalFlows.Requests.ApproveApprovalFlowNodeRequest"
+                or "Geex.Extensions.ApprovalFlows.Requests.EditApprovalFlowRequest")) return;
+            if (completionContext.Services.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true) return;
+            var field = definition.Fields.FirstOrDefault(x => x.Name == "revision");
+            if (field != null) field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
         }
 
         private void ProcessOneOfConfiguration(ITypeCompletionContext completionContext,

@@ -182,7 +182,7 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
     {
         if (request.NodeId != Id) throw new UserFriendlyException("审批请求与当前节点不一致.");
         var flow = ApprovalFlow.Value;
-        flow.RequireRevision(request.Revision);
+        flow.RequireRevision(request.Revision ?? flow.Revision ?? "");
         CheckActive();
         CheckIntegrity();
         CheckAuditUser();

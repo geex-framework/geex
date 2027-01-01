@@ -535,7 +535,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     public void Edit(EditApprovalFlowRequest request)
     {
         if (Id != request.Id) throw new UserFriendlyException("审批流程与编辑对象不一致.");
-        RequireRevision(request.Revision);
+        RequireRevision(request.Revision ?? Revision ?? "");
         if (!CanEdit) throw new UserFriendlyException("当前流程状态不支持修改基础配置.");
         if (string.IsNullOrWhiteSpace(request.Name)) throw new UserFriendlyException("请填写流程名称.");
         var nodes = Nodes.ToList();
