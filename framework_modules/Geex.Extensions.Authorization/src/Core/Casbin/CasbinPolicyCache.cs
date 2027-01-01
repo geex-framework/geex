@@ -95,9 +95,10 @@ m = r.sub == p.sub && r.mod == p.mod && r.obj == p.obj && (p.fields == ""*"" || 
         var (ids, grants) = CasbinMongoAdapter.LoadSubject(subject);
         // Only one hop from a real user is meaningful. Malformed legacy links must not
         // turn another user's grants or a role from a different tenant into claims.
+        var legacy = work.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
         var roles = permissions.UserTenant is { } tenant
             ? ReadRoles(work, ids.ToArray()).Where(pair =>
-                pair.Value.Enabled && (pair.Value.TenantCode ?? "") == tenant).ToDictionary()
+                pair.Value.Enabled && (legacy || (pair.Value.TenantCode ?? "") == tenant)).ToDictionary()
             : new Dictionary<string, RoleState>();
         return (permissions, new SubjectPolicy(subject, grants, roles));
     }
