@@ -67,7 +67,7 @@ namespace HotChocolate.Types
         public static IArgumentDescriptor Validate<T>(this IArgumentDescriptor descriptor,
             ValidateRule<T> rule, string message = null)
         {
-            return descriptor.Directive(new ValidateDirective(rule.RuleKey, message));
+            return descriptor.Directive(new ValidateDirective(rule, message));
         }
 
         public static IArgumentDescriptor Validate<TObject>(this IArgumentDescriptor descriptor,

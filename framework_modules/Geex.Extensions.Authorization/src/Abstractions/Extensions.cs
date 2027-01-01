@@ -4,9 +4,9 @@ namespace Geex.Extensions.Authorization
 {
     public static class Extensions
     {
-        public static IRbacEnforcer? GetEnforcer(this IUnitOfWork uow)
+        public static IRbacEnforcer GetEnforcer(this IUnitOfWork uow)
         {
-            return uow.ServiceProvider.GetService<IRbacEnforcer>();
+            return uow.ServiceProvider.GetRequiredService<IRbacEnforcer>();
         }
     }
 }

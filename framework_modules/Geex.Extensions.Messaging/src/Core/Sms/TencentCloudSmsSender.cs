@@ -18,6 +18,9 @@ public class TencentCloudSmsSender : ISmsSender
         _credentialsProvider = credentialsProvider;
     }
 
+    public async Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default)
+        => await _credentialsProvider.TryGetCredentialsAsync(cancellationToken) != null;
+
     public async Task SendAsync(string phoneNumber, IReadOnlyList<string> templateParams, CancellationToken cancellationToken = default)
     {
         var credentials = await _credentialsProvider.GetCredentialsAsync(cancellationToken);
@@ -31,6 +34,10 @@ public class TencentCloudSmsSender : ISmsSender
             PhoneNumberSet = [$"+86{phoneNumber.TrimStart('+', '8', '6')}"],
             TemplateParamSet = templateParams.ToArray(),
         };
-        await client.SendSms(request);
+        var response = await client.SendSms(request);
+        if (response?.SendStatusSet is not [{ Code: "Ok" }])
+        {
+            throw new BusinessException(GeexExceptionType.ExternalError, message: "短信发送失败, 请重试.");
+        }
     }
 }

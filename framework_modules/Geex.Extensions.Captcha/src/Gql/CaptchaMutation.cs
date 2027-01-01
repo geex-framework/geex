@@ -17,9 +17,11 @@ public sealed class CaptchaMutation : MutationExtension<CaptchaMutation>
     protected override void Configure(IObjectTypeDescriptor<CaptchaMutation> descriptor)
     {
         base.Configure(descriptor);
+        descriptor.Field(x => x.GenerateCaptcha(default!)).RedactLogFields("code", "key").AllowAnonymous();
     }
 
     public async Task<Core.Captcha> GenerateCaptcha(SendCaptchaRequest request) => await _uow.Request(request);
 
+    /// <summary>pims 旧 GQL 契约：校验并消费验证码（小程序登录等场景）。</summary>
     public async Task<bool> ValidateCaptcha(ValidateCaptchaRequest request) => await _uow.Request(request);
 }

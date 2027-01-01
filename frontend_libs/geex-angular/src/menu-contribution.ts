@@ -4,7 +4,7 @@ import { InjectionToken, type Provider } from "@angular/core";
 export interface GeexMenuItem {
   text?: string;
   link?: string;
-  icon?: string | object;
+  icon?: string | object | null;
   group?: boolean;
   hideInBreadcrumb?: boolean;
   open?: boolean;

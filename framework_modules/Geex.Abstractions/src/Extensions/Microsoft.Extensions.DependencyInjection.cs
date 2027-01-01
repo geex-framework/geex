@@ -1,4 +1,5 @@
-﻿using System;
+using System.Runtime.CompilerServices;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -16,6 +17,9 @@ using HotChocolate.Execution.Configuration;
 using HotChocolate.Types;
 
 using MediatX;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Hosting;
+using Volo.Abp.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
@@ -35,19 +39,27 @@ namespace Microsoft.Extensions.DependencyInjection
             var mongoUrl = new MongoUrl(commonModuleOptions.ConnectionString) { };
             var mongoSettings = MongoClientSettings.FromUrl(mongoUrl);
             mongoSettings.LinqProvider = LinqProvider.V2;
-            if (commonModuleOptions.EnableDataLogging)
+            if (builder.GetSingletonInstanceOrNull<IWebHostEnvironment>()?.IsDevelopment() == true)
             {
                 mongoSettings.ClusterConfigurator = cb =>
+                {
+                    cb.Subscribe<CommandStartedEvent>(e => OperationDiagnostics.Current?.CommandStarted(e.CommandName));
+                    cb.Subscribe<CommandSucceededEvent>(e => OperationDiagnostics.Current?.CommandSucceeded(e.CommandName));
+                };
+            }
+            if (commonModuleOptions.EnableDataLogging)
+            {
+                mongoSettings.ClusterConfigurator += cb =>
                 {
                     ILogger<IMongoDatabase> logger = default;
                     cb.Subscribe<CommandStartedEvent>(e =>
                     {
                         logger ??= builder.GetServiceProviderOrNull()?.GetService<ILogger<IMongoDatabase>>();
-                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} - {e.Command.ToJson()}");
+                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} - {e.Command.ToLogJson()}");
                     });
                     cb.Subscribe<CommandSucceededEvent>(e =>
                     {
-                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} success in {e.Duration.TotalMilliseconds}ms. Result: {e.Reply.ToJson()}");
+                        logger?.LogInformation($"MongoDbCommandStartedEvent: {e.CommandName} success in {e.Duration.TotalMilliseconds}ms. Result: {e.Reply.ToLogJson()}");
                     });
                 };
             }
@@ -73,9 +85,10 @@ namespace Microsoft.Extensions.DependencyInjection
 
         public static IRequestExecutorBuilder EnsureGqlTypes(this IRequestExecutorBuilder schemaBuilder)
         {
-            var rootTypes = schemaBuilder.Services.Where(x => x.ServiceType == typeof(ObjectTypeExtension)).ToList();
-            schemaBuilder.Services.RemoveAll<ObjectTypeExtension>();
-            schemaBuilder.Services.Add(rootTypes.Where(x => x.ImplementationType != null).Select(x => new ServiceDescriptor(x.ImplementationType!, x.ImplementationType!, ServiceLifetime.Scoped)));
+            // 只迁移类型注册（ImplementationType），匿名实例扩展（ImplementationInstance）原样留在 services 中供 DI 解析。
+            var rootTypes = schemaBuilder.Services.Where(x => x.ServiceType == typeof(ObjectTypeExtension) && x.ImplementationType != null).ToList();
+            foreach (var descriptor in rootTypes) schemaBuilder.Services.Remove(descriptor);
+            schemaBuilder.Services.Add(rootTypes.Select(x => new ServiceDescriptor(x.ImplementationType!, x.ImplementationType!, ServiceLifetime.Scoped)));
             foreach (var serviceDescriptor in rootTypes)
             {
                 if (serviceDescriptor.ImplementationType != null)
@@ -119,12 +132,22 @@ namespace Microsoft.Extensions.DependencyInjection
             return schemaBuilder;
         }
 
+        private static readonly ConditionalWeakTable<IServiceCollection, HashSet<Assembly>> PerBuilderRegisteredAssemblies = new();
+
         public static IRequestExecutorBuilder TryAddGeexAssembly(this IRequestExecutorBuilder schemaBuilder, Assembly assembly)
         {
-            if (!GeexModule.KnownModuleAssembly.AddIfNotContains(assembly))
+            // 同一进程内多个测试/应用宿主各自拥有独立的 IServiceCollection 与 SchemaBuilder；
+            // 不能因进程级静态集合已含程序集就跳过后续宿主的 ObjectTypeExtension 注册。
+            lock (schemaBuilder.Services)
             {
-                return schemaBuilder;
+                if (!PerBuilderRegisteredAssemblies.TryGetValue(schemaBuilder.Services, out var registered))
+                {
+                    registered = new HashSet<Assembly>();
+                    PerBuilderRegisteredAssemblies.Add(schemaBuilder.Services, registered);
+                }
+                if (!registered.Add(assembly)) return schemaBuilder;
             }
+            GeexModule.KnownModuleAssembly.AddIfNotContains(assembly);
 
             var assemblyName = assembly.GetName().Name;
             var refAssemblies = assembly.GetReferencedAssemblies().Where(x => x.Name.StartsWith(assemblyName));

@@ -2,7 +2,9 @@ import { defer, from, map, of, switchMap, type Observable } from "rxjs";
 import type { BlobStorageModule } from "./blob-storage.types";
 
 export interface BlobAttachment {
+  [key: string]: unknown;
   id: string;
+  createdOn: string;
   fileName?: string | null;
   fileSize: number;
   md5?: string | null;
@@ -35,11 +37,7 @@ export function attachBlob(
         },
         skip,
         take,
-      }) as { blobObjects?: {
-        items?: Array<BlobAttachment | null>;
-        totalCount?: number;
-        pageInfo?: { hasNextPage: boolean };
-      } } | undefined;
+      });
       const page = data?.blobObjects;
       if (!Array.isArray(page?.items)) throw new Error("Blob lookup returned no result.");
       const now = Date.now();
@@ -61,9 +59,9 @@ export function attachBlob(
       return from(findExisting(checksum)).pipe(
         switchMap(existing => existing ? of(existing) : from(storage.create({
           request: { file, md5: checksum, storageType },
-        }, { useMultipart: true })).pipe(
+        })).pipe(
           map(data => {
-            const created = (data as { createBlobObject?: BlobAttachment } | undefined)?.createBlobObject;
+            const created = data?.createBlobObject;
             if (!created?.id) throw new Error("Blob upload returned no result.");
             return created;
           }),

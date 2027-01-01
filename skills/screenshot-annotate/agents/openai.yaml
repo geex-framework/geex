@@ -1,0 +1,4 @@
+interface:
+  display_name: "截图标注"
+  short_description: "在截图上用编号/框线/箭头标注修改意见, 可继续编辑和重新编号"
+  default_prompt: "使用 $screenshot-annotate 将我的修改意见逐条标在截图上, 输出原尺寸 PNG 和可编辑的标注 JSON."

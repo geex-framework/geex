@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using Geex.Analyzer.TestCode.QueryTests;
 
@@ -7,13 +6,12 @@ namespace Geex.Analyzer.TestCode.QueryTests
 {
     public class AllUnsupportedMethodsTest
     {
-        public void TestAllUnsupportedMethods()
+        public void TestAllUnsupportedMethods(IQueryable<TestEntity> source)
         {
-            var list = new List<TestEntity>();
             var searchTerm = "dynamic";
 
             // 测试所有不支持的方法和属性
-            var result = list.AsQueryable()
+            var result = source
                 // 不支持的方法 (GEEX003)
                 .Where(x => x.Name.GetHashCode() > 100)
                 .Where(x => x.GetType() == typeof(TestEntity))
@@ -33,7 +31,7 @@ namespace Geex.Analyzer.TestCode.QueryTests
                 .Where(x => x.Duration.Hours < 24)
                 .Where(x => x.Duration.Minutes == 30)
 
-                // DateTime/DateTimeOffset 属性在 $match 阶段 (GEEX005)
+                // 已支持的日期分量和未支持的 Kind/Offset 在同一查询中出现.
                 .Where(x => x.CreatedDate.Year == 2023)
                 .Where(x => x.CreatedDate.Month > 6)
                 .Where(x => x.CreatedDate.Day < 15)

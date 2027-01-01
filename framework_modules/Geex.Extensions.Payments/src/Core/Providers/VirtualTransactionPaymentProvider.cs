@@ -98,13 +98,13 @@ public class VirtualTransactionPaymentProvider : IPaymentProvider
     private void SchedulePaymentCallback(string clientSn, string transactionId)
     {
         var delaySeconds = Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds);
-        _uow.ScheduleFireAndForgetTask(new VirtualPaymentCallbackTask(new VirtualPaymentCallbackParam(clientSn, transactionId)), afterSaveChange: true, delay: delaySeconds);
+        _uow.ScheduleFireAndForgetTask(new VirtualPaymentCallbackTask(new VirtualPaymentCallbackParam(clientSn, transactionId)), afterSaveChange: true, delay: TimeSpan.FromSeconds(delaySeconds));
     }
 
     private void ScheduleRefundCallback(string refundRequestNo, string? refundTradeNo)
     {
         var delaySeconds = Math.Max(0, _options.VirtualTransactionCallbackDelaySeconds);
-        _uow.ScheduleFireAndForgetTask(new VirtualRefundCallbackTask(new VirtualRefundCallbackParam(refundRequestNo, refundTradeNo)), afterSaveChange: true, delay: delaySeconds);
+        _uow.ScheduleFireAndForgetTask(new VirtualRefundCallbackTask(new VirtualRefundCallbackParam(refundRequestNo, refundTradeNo)), afterSaveChange: true, delay: TimeSpan.FromSeconds(delaySeconds));
     }
 
     private sealed class VirtualCallbackPayload

@@ -1,8 +1,9 @@
-﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Threading.Tasks;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Entities.Tests.Models;
 using Shouldly;
 namespace MongoDB.Entities.Tests
@@ -11,7 +12,7 @@ namespace MongoDB.Entities.Tests
     public class TestCacheT
     {
         [TestMethod]
-        public async Task inheritanceShouldWork()
+        public void inheritanceShouldWork()
         {
             var parentCache = Cache<InheritanceEntity>.MemberMaps;
             var childCache = Cache<InheritanceEntityChild>.MemberMaps;
@@ -22,6 +23,11 @@ namespace MongoDB.Entities.Tests
             childClassMap.Discriminator.ShouldBe(nameof(InheritanceEntityChild));
             parentClassMap.DiscriminatorIsRequired.ShouldBe(true);
             childClassMap.DiscriminatorIsRequired.ShouldBe(true);
+            var parent = new InheritanceEntity { Name = "parent" }.ToBsonDocument();
+            var child = new InheritanceEntityChild { Name = "child" }.ToBsonDocument();
+            parent["_t"].ShouldBe(Cache<InheritanceEntity>.Discriminators);
+            child["_t"].ShouldBe(Cache<InheritanceEntityChild>.Discriminators);
+            BsonSerializer.Deserialize<InheritanceEntity>(child).ShouldBeOfType<InheritanceEntityChild>();
             parentCache.Length.ShouldBe(4);
             childCache.Length.ShouldBe(4);
             parentCache[0].MemberName.ShouldBe(nameof(InheritanceEntity.Id));

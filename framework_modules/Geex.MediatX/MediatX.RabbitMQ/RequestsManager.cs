@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -13,240 +15,220 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using RabbitMQ.Client;
-using RabbitMQ.Client.Events;
 
 namespace MediatX.RabbitMQ
 {
-    /// <summary>
-    /// The RequestsManager class is responsible for managing requests and events in a distributed system. It implements the IHostedService interface.
-    /// </summary>
-    public class RequestsManager : IHostedService
+    /// <summary>Hosts one receiver connection with an independent consumer per subscription.</summary>
+    public class RequestsManager : BackgroundService
     {
-        /// <summary>
-        /// Represents the logger for the RequestsManager class.
-        /// </summary>
-        /// <typeparam name="RequestsManager">The type of the class using the logger.</typeparam>
         private readonly ILogger<RequestsManager> _logger;
-
-        /// <summary>
-        /// The private readonly field that holds an instance of the IMediatX interface.
-        /// </summary>
-        private readonly IMediator _mediatx;
-
-        /// <summary>
-        /// Represents a service provider.
-        /// </summary>
-        private readonly IServiceProvider _provider;
-
-        /// <summary>
-        /// Represents a private instance of an IConnection object.
-        /// </summary>
-        private IConnection _connection = null;
-
-        /// <summary>
-        /// Represents the channel used for communication.
-        /// </summary>
-        private IModel _channel = null;
-
-        /// <summary>
-        /// A HashSet used for deduplication cache.
-        /// </summary>
-        private readonly HashSet<string> _deduplicationcache = new HashSet<string>();
-
-        /// <summary>
-        /// Represents a SHA256 hash algorithm instance used for hashing data.
-        /// </summary>
-        private readonly SHA256 _hasher = SHA256.Create();
-
-        /// <summary>
-        /// Represents the options for the message dispatcher.
-        /// </summary>
+        private readonly IServiceScopeFactory _scopes;
         private readonly MessageDispatcherOptions _options;
+        private readonly SemaphoreSlim _lifetime = new(1, 1);
+        private QueueSubscription[] _subscriptions = [];
+        private Channel<Action> _repairs;
+        private IConnection _connection;
+        private CancellationTokenSource _abort;
 
-        private ConcurrentDictionary<string, (Type eventType, Func<IEvent, Task> handler)> _handlersMap = new();
-
-        /// <summary>
-        /// Constructs a new instance of the RequestsManager class.
-        /// </summary>
-        /// <param name="options">The options for the message dispatcher.</param>
-        /// <param name="logger">The logger to be used for logging.</param>
-        /// <param name="mediatx">The object responsible for coordinating requests.</param>
-        /// <param name="provider">The service provider for resolving dependencies.</param>
-        public RequestsManager(IOptions<MessageDispatcherOptions> options, ILogger<RequestsManager> logger, IMediator mediatx, IServiceProvider provider)
+        /// <summary>Resolves handlers in separate delivery scopes after the host starts.</summary>
+        public RequestsManager(IOptions<MessageDispatcherOptions> options, ILogger<RequestsManager> logger, IServiceScopeFactory scopes)
         {
-            this._options = options.Value;
-            this._logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            this._mediatx = mediatx;
-            this._provider = provider;
+            _options = options.Value;
+            _logger = logger;
+            _scopes = scopes;
         }
 
-        /// <summary>
-        /// Starts the asynchronous process of connecting to RabbitMQ and consuming messages from queues.
-        /// </summary>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
-        public Task StartAsync(CancellationToken cancellationToken)
+        /// <inheritdoc />
+        public override async Task StartAsync(CancellationToken cancellationToken)
         {
-            if (_connection == null)
-            {
-                _logger.LogInformation($"MediatX: Creating RabbitMQ Conection to '{_options.HostName}'...");
-                var factory = new ConnectionFactory
-                {
-                    HostName = _options.HostName,
-                    UserName = _options.Username,
-                    Password = _options.Password,
-                    VirtualHost = _options.VirtualHost,
-                    Port = _options.Port,
-                    DispatchConsumersAsync = true,
-                };
-
-                _connection = factory.CreateConnection();
-                _channel = _connection.CreateModel();
-
-                _channel.ExchangeDeclare(Constants.MediatXFallbackExchangeName, "fanout");
-                _channel.ExchangeDeclare(Constants.MediatXDeadLetterExchangeName, "fanout");
-                _channel.ExchangeDeclare(Constants.MediatXExchangeName, ExchangeType.Topic, arguments: new Dictionary<string, object>()
-                {
-                    { "alternate-exchange", Constants.MediatXFallbackExchangeName }
-                });
-
-                _channel.QueueDeclare(Constants.MediatXFallbackQueueName, true, false, false, new Dictionary<string, object>()
-                {
-                    { "x-max-length", 100000},
-                    { "x-message-ttl", 1000*3600*24 }
-                });
-                _channel.QueueDeclare(Constants.MediatXDeadLetterQueueName, true, false, false, null);
-                _channel.QueueBind(Constants.MediatXFallbackQueueName, Constants.MediatXFallbackExchangeName, "");
-                _channel.QueueBind(Constants.MediatXDeadLetterQueueName, Constants.MediatXDeadLetterExchangeName, "");
-
-                _logger.LogInformation("MediatX: ready !");
-            }
-
-            foreach (var (handler, eventTypes) in _options.EventHandlerTypes)
-            {
-                var queueName = $"{handler.TypeQueueName()}";
-                _channel.QueueDeclare(queue: queueName, durable: _options.Durable, exclusive: false, autoDelete: _options.AutoDelete, arguments: new Dictionary<string, object>()
-                {
-                    { "x-dead-letter-exchange", Constants.MediatXDeadLetterExchangeName },
-                    { "x-message-ttl", 1000*3600*24 }
-                });
-                foreach (var eventType in eventTypes)
-                {
-                    var routeKey = $"{eventType.TypeRoutingKey()}";
-
-                    _channel.QueueBind(queueName, Constants.MediatXExchangeName, $"{routeKey}");
-                    var handleMethod = handler.GetMethod(nameof(IEventHandler<IEvent>.Handle), new Type[] { eventType, typeof(CancellationToken) });
-                    this._handlersMap.TryAdd(routeKey, (eventType, async (@event) =>
-                    {
-                        handleMethod.InvokeFast(_provider.CreateScope().ServiceProvider.GetRequiredService(typeof(IEventHandler<>).MakeGenericType(eventType)), @event, CancellationToken.None);
-                    }
-                    ));
-                }
-
-                var consumer = new AsyncEventingBasicConsumer(_channel);
-
-                consumer.Received += async (s, ea) =>
-                 {
-                     try
-                     {
-                         _logger.LogInformation("Message consumed, [{path}]: {messageType}", $"{Constants.MediatXExchangeName}/{ea.RoutingKey}", JsonSerializer.Serialize(new { ea.DeliveryTag, ea.Exchange, ea.RoutingKey, ea.BasicProperties }));
-                         var (eventType, handler) = this._handlersMap[ea.RoutingKey];
-                         var @event = await Deserialize(eventType, ea);
-                         await (Task)handler(@event);
-                         _channel.BasicAck(ea.DeliveryTag, false);
-                     }
-                     catch (Exception e)
-                     {
-                         _logger.LogError(e, "Message consume failed at [{path}] for {message}: {messageType}", $"{Constants.MediatXExchangeName}/{ea.RoutingKey}", e.Message, JsonSerializer.Serialize(new { ea.DeliveryTag, ea.Exchange, ea.RoutingKey, ea.BasicProperties, Body = Encoding.UTF8.GetString(ea.Body.Span) }));
-                         if (ea.BasicProperties.Headers?.TryGetValue("x-death", out var death) == true && (death as dynamic)?.count > 3)
-                         {
-                             _channel.BasicNack(ea.DeliveryTag, false, false);
-                         }
-                         else
-                         {
-                             _channel.BasicNack(ea.DeliveryTag, false, true);
-                         }
-                     }
-                 };
-                _channel.BasicConsume(queue: queueName, autoAck: false, consumer: consumer);
-            }
-
-            _channel.BasicQos(0, 1, false);
-            return Task.CompletedTask;
-        }
-
-        /// <summary>
-        /// ConsumeChannelNotification is a private asynchronous method that handles the consumption of channel events. </summary>
-        /// <typeparam name="T">The type of messages to be consumed</typeparam> <param name="sender">The object that triggered the event</param> <param name="ea">The event arguments containing the consumed message</param>
-        /// <returns>A Task representing the asynchronous operation</returns>
-        /// /
-        private async Task<IEvent> Deserialize(Type messageType, BasicDeliverEventArgs ea)
-        {
+            await _lifetime.WaitAsync(cancellationToken);
             try
             {
-                var msg = ea.Body.ToArray();
+                if (_connection != null) return;
+                var connection = _connection = _options.CreateConnection();
+                _abort = new CancellationTokenSource();
+                var repairs = _repairs = Channel.CreateUnbounded<Action>(new() { SingleReader = true });
+                DeclareTopology(connection.CreateModel());
+                var subscriptions = _subscriptions = _options.EventHandlerTypes.Select(pair =>
+                    new QueueSubscription(connection, pair.Key.TypeQueueName(),
+                        pair.Value.ToDictionary(type => type.TypeRoutingKey(), type => Bind(pair.Key, type)),
+                        _options, _logger, _abort.Token, action => repairs.Writer.TryWrite(action))).ToArray();
 
-                if (_options.DeDuplicationEnabled)
+                if (connection is IAutorecoveringConnection recovering)
                 {
-                    var hash = msg.GetHash(_hasher);
-                    lock (_deduplicationcache)
-                        if (_deduplicationcache.Contains(hash))
-                        {
-                            _logger.LogDebug($"duplicated message received : {ea.Exchange}/{ea.RoutingKey}");
-                            return default;
-                        }
-
-                    lock (_deduplicationcache)
-                        _deduplicationcache.Add(hash);
-
-                    // Do not await this task
-#pragma warning disable CS4014
-                    Task.Run(async () =>
+                    recovering.ConnectionRecoveryError += (_, error) =>
+                        _logger.LogError(error.Exception, "RabbitMQ receiver connection recovery failed.");
+                    recovering.RecoverySucceeded += (_, _) =>
                     {
-                        await Task.Delay(_options.DeDuplicationTTL);
-                        lock (_deduplicationcache)
-                            _deduplicationcache.Remove(hash);
-                    });
-#pragma warning restore CS4014
+                        foreach (var subscription in subscriptions)
+                            repairs.Writer.TryWrite(subscription.CheckConsumer);
+                    };
                 }
 
-                var msgStr = Encoding.UTF8.GetString(msg);
-                _logger.LogDebug("Elaborating event : {0}", msgStr);
-                var message = JsonSerializer.Deserialize(msgStr, messageType, _options.SerializerSettings) as IEvent;
-                return message;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, $"Error executing message of type {messageType} from external service");
-            }
-
-            return default;
-        }
-
-        /// <summary>
-        /// Stops the asynchronous operation and closes the channel and connection.
-        /// </summary>
-        /// <param name="cancellationToken">A <see cref="CancellationToken"/> used to cancel the operation.</param>
-        /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
-        public Task StopAsync(CancellationToken cancellationToken)
-        {
-            try
-            {
-                _channel?.Close();
+                // Bind every route before a handler can publish a follow-up event.
+                foreach (var subscription in subscriptions)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    subscription.Prepare();
+                }
+                foreach (var subscription in subscriptions)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    subscription.Start();
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                await base.StartAsync(cancellationToken);
+                _logger.LogInformation("MediatX listening on {QueueCount} queues.", subscriptions.Length);
             }
             catch
             {
+                Close(abort: true);
+                throw;
             }
+            finally
+            {
+                _lifetime.Release();
+            }
+        }
 
+        private static void DeclareTopology(IModel channel)
+        {
+            channel.ExchangeDeclare(Constants.MediatXFallbackExchangeName, "fanout");
+            channel.ExchangeDeclare(Constants.MediatXDeadLetterExchangeName, "fanout");
+            channel.ExchangeDeclare(Constants.MediatXExchangeName, ExchangeType.Topic, arguments: new Dictionary<string, object>()
+            {
+                { "alternate-exchange", Constants.MediatXFallbackExchangeName }
+            });
+
+            channel.QueueDeclare(Constants.MediatXFallbackQueueName, true, false, false, new Dictionary<string, object>()
+            {
+                { "x-max-length", 100000},
+                { "x-message-ttl", 1000*3600*24 }
+            });
+            channel.QueueDeclare(Constants.MediatXDeadLetterQueueName, true, false, false, null);
+            channel.QueueBind(Constants.MediatXFallbackQueueName, Constants.MediatXFallbackExchangeName, "");
+            channel.QueueBind(Constants.MediatXDeadLetterQueueName, Constants.MediatXDeadLetterExchangeName, "");
+        }
+
+        /// <inheritdoc />
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            // A channel cannot close itself while its dispatch callback is running.
+            var connection = _connection;
+            await foreach (var repair in _repairs.Reader.ReadAllAsync(stoppingToken))
+            {
+                if (stoppingToken.IsCancellationRequested) return;
+                if (!connection.IsOpen) continue;
+                try
+                {
+                    repair();
+                }
+                catch (Exception error) when (!connection.IsOpen || stoppingToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning(error, "RabbitMQ subscription repair interrupted.");
+                }
+            }
+        }
+
+        private Func<ReadOnlyMemory<byte>, CancellationToken, Task> Bind(Type handlerType, Type eventType)
+        {
+            var serviceType = typeof(IEventHandler<>).MakeGenericType(eventType);
+            var notificationType = typeof(MediatR.INotificationHandler<>).MakeGenericType(eventType);
+            var handle = MethodInvoker.Create(notificationType.GetMethod(nameof(IEventHandler<IEvent>.Handle))!);
+            // Each subscription owns its successful deliveries. Other subscribers and retries still need the payload.
+            var completed = _options.DeDuplicationEnabled && _options.DeDuplicationTTL > 0
+                ? new ConcurrentDictionary<string, byte>()
+                : null;
+
+            return async (body, cancellationToken) =>
+            {
+                var hash = completed == null ? null : Convert.ToHexString(SHA256.HashData(body.Span));
+                if (hash != null && completed.ContainsKey(hash))
+                    return;
+
+                var message = JsonSerializer.Deserialize(body.Span, eventType, _options.SerializerSettings)
+                    ?? throw new JsonException($"Missing event body for {eventType}.");
+                await using (var scope = _scopes.CreateAsyncScope())
+                {
+                    var services = scope.ServiceProvider;
+                    // Standalone subscribers can register IEventHandler<T>. Geex modules use MediatR's assembly scan.
+                    var target = services.GetService(handlerType)
+                        ?? services.GetServices(serviceType).FirstOrDefault(handlerType.IsInstanceOfType)
+                        ?? services.GetServices(notificationType).FirstOrDefault(handlerType.IsInstanceOfType)
+                        ?? throw new InvalidOperationException($"Missing subscription {handlerType} for {eventType}.");
+                    await (Task)handle.Invoke(target, message, cancellationToken);
+                }
+
+                if (hash != null && completed.TryAdd(hash, 0))
+                    _ = ExpireAsync(hash);
+            };
+
+            async Task ExpireAsync(string hash)
+            {
+                await Task.Delay(_options.DeDuplicationTTL);
+                completed.TryRemove(hash, out _);
+            }
+        }
+
+        /// <inheritdoc />
+        public override async Task StopAsync(CancellationToken cancellationToken)
+        {
+            await _lifetime.WaitAsync(CancellationToken.None);
+            var drained = false;
             try
             {
-                _connection?.Close();
+                if (_connection == null) return;
+                await base.StopAsync(cancellationToken);
+                foreach (var subscription in _subscriptions)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    subscription.Cancel();
+                }
+                await Task.WhenAll(_subscriptions.Select(subscription => subscription.DrainAsync(cancellationToken)));
+                drained = true;
             }
-            catch
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                _logger.LogWarning("Consumer drain timed out. Returning unsettled messages to RabbitMQ.");
             }
+            finally
+            {
+                try { Close(abort: !drained); }
+                finally { _lifetime.Release(); }
+            }
+        }
 
-            return Task.CompletedTask;
+        private void Close(bool abort)
+        {
+            var connection = Interlocked.Exchange(ref _connection, null);
+            if (connection == null) return;
+            _repairs.Writer.TryComplete();
+            _subscriptions = [];
+            using (_abort)
+            using (connection)
+            {
+                if (!abort && connection.IsOpen)
+                {
+                    connection.Close();
+                    return;
+                }
+                try
+                {
+                    _abort.Cancel();
+                }
+                catch (AggregateException error)
+                {
+                    _logger.LogWarning(error, "Consumer cancellation failed.");
+                }
+                connection.Abort(TimeSpan.Zero);
+            }
+        }
+
+        /// <inheritdoc />
+        public override void Dispose()
+        {
+            base.Dispose();
+            Close(abort: true);
         }
     }
 }

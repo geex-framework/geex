@@ -52,3 +52,7 @@ pwsh ./scripts/testing/test-backups.ps1 -Scope Frontend
 The script builds the package and workspace dependencies, compiles the page with strict Angular template checking, and runs API/page behavior and schematics tests. Logs are stored under ignored `.test-evidence/database-backup/<run-id>` and template compiler output under `.test-evidence/database-backup/page`. The PIMS host additionally runs real browser workflows through its dedicated `scripts/testing/run-backups-e2e.ps1` isolated environment. See the [test guide](../../framework_modules/Geex.Extensions.Backups/TESTING.md) for host acceptance checks.
 
 Forced starts replace the current execution lock, attempt to cancel that execution and proceed even if cancellation fails. They require the existing create permission. The management page explains possible overlap in its force confirmation. Ordinary starts become available when the latest execution releases its lock, even if an older process remains alive.
+
+## 开发期检查
+
+当 `startBackupTracked` 返回 ID 后, 用 `backups` 和 `onBackupsChanged` 核对同一条执行记录. 后台导出结果以该记录的终态为准. [模块契约和诊断](https://docs.geexcode.com/docs/main/advanced/extensions/backups) / [项目检查](https://docs.geexcode.com/docs/main/getting-started/environment-setup#geex-cli).

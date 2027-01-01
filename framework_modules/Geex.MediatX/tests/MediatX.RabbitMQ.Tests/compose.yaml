@@ -1,0 +1,18 @@
+services:
+  broker:
+    image: rabbitmq:4-alpine
+    labels:
+      geex.task: ${COMPOSE_PROJECT_NAME}
+      geex.purpose: mediatx-integration
+    ports: ["127.0.0.1::5672"]
+    tmpfs: [/var/lib/rabbitmq]
+    environment:
+      RABBITMQ_DEFAULT_VHOST: geex_test_${COMPOSE_PROJECT_NAME}
+      RABBITMQ_DEFAULT_USER: geex_test
+      RABBITMQ_DEFAULT_PASS: ${GEEX_RABBITMQ_TEST_PASSWORD:?Set a fresh test password}
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 8s
+      retries: 20

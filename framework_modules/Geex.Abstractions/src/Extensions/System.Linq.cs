@@ -55,6 +55,7 @@ namespace System.Linq
             return source.Cast<TResult>();
         }
 
+        // pims 旧契约：数据库可计算部分先过滤，不可计算部分物化后内存后置过滤（自包含实现，不依赖 GQL provider）。
         public static IQueryable<TEntityType> WhereWithPostFilter<TEntityType>(this IQueryable<TEntityType> source, Expression<Func<TEntityType, bool>> expression)
         {
             var postExpression = default(Expression<Func<TEntityType, bool>>);
@@ -65,10 +66,8 @@ namespace System.Linq
                     case Expressions.ExpressionType.AndAlso:
                         {
                             var binary = exp as BinaryExpression;
-                            var left = binary.Left;
-                            var right = binary.Right;
-                            left = ProcessUncomputableExpressions(left, binary.NodeType);
-                            right = ProcessUncomputableExpressions(right, binary.NodeType);
+                            var left = ProcessUncomputableExpressions(binary.Left, binary.NodeType);
+                            var right = ProcessUncomputableExpressions(binary.Right, binary.NodeType);
                             postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
                             exp = binary.Update(left, binary.Conversion, right);
                             break;
@@ -76,10 +75,8 @@ namespace System.Linq
                     case Expressions.ExpressionType.OrElse:
                         {
                             var binary = exp as BinaryExpression;
-                            var left = binary.Left;
-                            var right = binary.Right;
-                            left = ProcessUncomputableExpressions(left, binary.NodeType);
-                            right = ProcessUncomputableExpressions(right, binary.NodeType);
+                            var left = ProcessUncomputableExpressions(binary.Left, binary.NodeType);
+                            var right = ProcessUncomputableExpressions(binary.Right, binary.NodeType);
                             postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.OrElse(postExpression.Body, exp), expression.Parameters);
                             exp = binary.Update(left, binary.Conversion, right);
                             break;
@@ -87,7 +84,6 @@ namespace System.Linq
                     case Expressions.ExpressionType.Call:
                         {
                             var methodCallExp = exp as MethodCallExpression;
-                            // bug:这里只处理了实例方法调用, 可能需要处理扩展方法
                             if (methodCallExp.Object is not MemberExpression memberExp) return exp;
                             while (memberExp.Expression is MemberExpression nestedMemberExp)
                             {
@@ -95,20 +91,9 @@ namespace System.Linq
                             }
 
                             if (memberExp.Member is not PropertyInfo propertyInfo) return exp;
-                            //if (!PostFilterFields.ContainsKey(propertyInfo.GetHashCode())) return exp;
-                            // 如果是postfilter属性
-
-                            switch (mergeType)
-                            {
-                                case Expressions.ExpressionType.OrElse:
-                                    postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.OrElse(postExpression.Body, exp), expression.Parameters);
-                                    exp = Expression.Constant(true);
-                                    return exp;
-                                default:
-                                    postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
-                                    exp = Expression.Constant(true);
-                                    return exp;
-                            }
+                            postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
+                            exp = Expression.Constant(true);
+                            return exp;
                         }
                     default:
                         {
@@ -119,19 +104,9 @@ namespace System.Linq
                             }
 
                             if (memberExp.Member is not PropertyInfo propertyInfo) return exp;
-                            //if (!PostFilterFields.ContainsKey(propertyInfo.GetHashCode())) return exp;
-                            // 如果是postfilter属性
-                            switch (mergeType)
-                            {
-                                case Expressions.ExpressionType.OrElse:
-                                    postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.OrElse(postExpression.Body, exp), expression.Parameters);
-                                    exp = Expression.Constant(true);
-                                    return exp;
-                                default:
-                                    postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
-                                    exp = Expression.Constant(true);
-                                    return exp;
-                            }
+                            postExpression = Expression.Lambda<Func<TEntityType, bool>>(postExpression == default ? exp : Expression.AndAlso(postExpression.Body, exp), expression.Parameters);
+                            exp = Expression.Constant(true);
+                            return exp;
                         }
                 }
                 return exp;

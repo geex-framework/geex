@@ -17,15 +17,6 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
       generateCaptcha: GQL_GENERATE_CAPTCHA,
       validateCaptcha: GQL_VALIDATE_CAPTCHA,
     },
-    async generateCaptcha(request: GenerateCaptchaRequest): Promise<Captcha | null> {
-      const res = await firstValueFrom(
-        apollo().mutate<{ generateCaptcha: Captcha }>({
-          mutation: GQL_GENERATE_CAPTCHA,
-          variables: { request },
-        }),
-      );
-      return res.data?.generateCaptcha ?? null;
-    },
     async validateCaptcha(request: ValidateCaptchaRequest): Promise<boolean> {
       const res = await firstValueFrom(
         apollo().mutate<{ validateCaptcha: boolean }>({
@@ -33,7 +24,17 @@ export function createCaptchaModule(injector: Injector): CaptchaModule {
           variables: { request },
         }),
       );
-      return !!res.data?.validateCaptcha;
+      return res.data?.validateCaptcha ?? false;
+    },
+    async generateCaptcha(request: GenerateCaptchaRequest): Promise<Captcha | null> {
+      const res = await firstValueFrom(
+        apollo().mutate({
+          mutation: GQL_GENERATE_CAPTCHA,
+          errorPolicy: "none",
+          variables: { request },
+        }),
+      );
+      return res.data?.generateCaptcha?.key ? res.data.generateCaptcha : null;
     },
     init: async () => undefined,
   };

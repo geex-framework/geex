@@ -1,6 +1,6 @@
 import { inject, Injectable, InjectionToken } from "@angular/core";
 import { ActivatedRouteSnapshot, DefaultUrlSerializer, Params, UrlTree } from "@angular/router";
-import { MenuService } from "@delon/theme";
+import { Menu, MenuService } from "@delon/theme";
 
 export type GeexTabReuse = "none" | "path" | "query" | "full";
 export type GeexTabOptions =
@@ -36,14 +36,16 @@ export class GeexTabPolicy {
   private readonly menus = inject(MenuService);
   private readonly defaults = inject(GEEX_TAB_DEFAULTS);
 
+  menuPath(url: string): Menu[] {
+    return this.menus.getPathByUrl(geexTabPath(url), false);
+  }
+
   resolve(url: string, snapshot?: ActivatedRouteSnapshot): GeexTabOptions {
     while (snapshot?.firstChild) snapshot = snapshot.firstChild;
     const data = snapshot?.routeConfig?.data;
     if (data?.["tab"]) return data["tab"] as GeexTabOptions;
     if (data?.["reuse"] === false) return { reuse: "none" };
-    const path = geexTabPath(url);
-    const menu = this.menus.getPathByUrl(path, false)?.some(item => item.link && geexTabPath(item.link) === path);
-    return { reuse: menu ? this.defaults.menu : this.defaults.other };
+    return { reuse: this.menuPath(url).length ? this.defaults.menu : this.defaults.other };
   }
 
   key(url: string, snapshot?: ActivatedRouteSnapshot): string {
@@ -52,5 +54,8 @@ export class GeexTabPolicy {
 }
 
 declare module "@angular/router" {
-  interface RouteData { tab?: GeexTabOptions; }
+  interface RouteData {
+    tab?: GeexTabOptions;
+    pageIcon?: string | false;
+  }
 }

@@ -1,4 +1,3 @@
-using Geex.Extensions.Authorization.Core.Utils;
 using Geex.Gql.Types;
 using Geex.Tests.SchemaTests.TestEntities;
 
@@ -44,73 +43,21 @@ namespace Geex.Tests.SchemaTests
         {
         }
 
-        [Fact]
-        public async Task ImplicitAuthorizationShouldBeApplied()
+        [Theory]
+        [InlineData(nameof(Query), "authTestQueryField", "*_query_authTestQueryField")]
+        [InlineData(nameof(Mutation), "authTestMutationField", "*_mutation_authTestMutationField")]
+        [InlineData(nameof(AuthTestEntity), "authorizedField", "*_authTestEntity_authorizedField")]
+        [InlineData(nameof(Mutation), "deleteUser", "*_mutation_deleteUser")]
+        public void ImplicitPolicyUsesTheNativeAuthorizationDirective(string typeName, string fieldName, string policy)
         {
-            // Arrange
-
-            var schema = ScopedService.GetService<ISchema>();
-
-            // Get the schema type for our test aggregate entity
-            var aggregateType = schema.GetType<ObjectType>(nameof(AuthTestEntity));
-            aggregateType.ShouldNotBeNull();
-            var entityName = typeof(AuthTestEntity).Name.ToCamelCase();
-
-            var queryType = schema.GetType<ObjectType>(nameof(Query));
-            var authQueryField = queryType.Fields.First(x => x.Name == nameof(AuthTestQuery.AuthTestQueryField).ToCamelCase());
-            authQueryField.Directives.ContainsDirective<AuthorizeDirective>().ShouldBeFalse();
-
-            var mutationType = schema.GetType<ObjectType>(nameof(Mutation));
-            var authMutationField = mutationType.Fields.First(x => x.Name == nameof(AuthTestMutation.AuthTestMutationField).ToCamelCase());
-            authMutationField.Directives.ContainsDirective<AuthorizeDirective>().ShouldBeFalse();
-
-            // Check if permission-based field authorization is applied to fields
-            var authFields = aggregateType.Fields.Where(x => x.Directives.ContainsDirective<AuthorizeDirective>()).ToList();
-            authFields.ShouldBeEmpty();
+            var schema = ScopedService.GetRequiredService<ISchema>();
+            var field = schema.GetType<ObjectType>(typeName).Fields.Single(f => f.Name == fieldName);
+            var directive = Assert.Single(field.Directives.Where(d => d.Type.Name == "authorize"));
+            directive.AsValue<AuthorizeDirective>().Policy.ShouldBe(policy);
         }
 
         [Fact]
-        public async Task ExtensionTypeAuthorizationShouldBeApplied()
-        {
-            // Arrange
-
-            var schema = ScopedService.GetService<ISchema>();
-
-            // Check mutation type
-            var mutationType = schema.GetType<ObjectType>(nameof(Mutation));
-            if (mutationType != null)
-            {
-                var operationPrefix = typeof(AuthTestMutation).DomainName().ToCamelCase() + "_mutation";
-
-                foreach (var field in mutationType.Fields)
-                {
-                    var policy = $"{operationPrefix}_{field.Name.RemovePreFix("Get").ToCamelCase()}";
-                    if (AppPermission.List.Any(x => x.Value == policy))
-                    {
-                        field.Directives.Any(d => d.Type.Name == "authorize").ShouldBeTrue();
-                    }
-                }
-            }
-
-            // Check query type
-            var queryType = schema.GetType<ObjectType>(nameof(Query));
-            if (queryType != null)
-            {
-                var operationPrefix = typeof(AuthTestQuery).DomainName().ToCamelCase() + "_query";
-
-                foreach (var field in queryType.Fields)
-                {
-                    var policy = $"{operationPrefix}_{field.Name.RemovePreFix("Get").ToCamelCase()}";
-                    if (AppPermission.List.Any(x => x.Value == policy))
-                    {
-                        field.Directives.Any(d => d.Type.Name == "authorize").ShouldBeTrue();
-                    }
-                }
-            }
-        }
-
-        [Fact]
-        public async Task SpecialFieldsShouldNotBeAuthorized()
+        public void SpecialFieldsShouldNotBeAuthorized()
         {
             // Arrange
 

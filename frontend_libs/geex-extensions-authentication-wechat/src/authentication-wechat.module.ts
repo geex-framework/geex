@@ -1,9 +1,7 @@
 import { Injector } from "@angular/core";
-import { ApolloClient } from "@apollo/client/core";
 import { Apollo } from "apollo-angular";
-import { OAuthService } from "angular-oauth2-oidc";
-import { firstValueFrom, isObservable } from "rxjs";
-import { geex } from "@geexcode/geex-angular";
+import { firstValueFrom } from "rxjs";
+import { geex, GeexAuthLogin } from "@geexcode/geex-angular";
 import { LINK_LOGIN, REGISTER_AND_LINK_LOGIN, RESOLVE_LOGIN } from "./graphql";
 import type {
   AuthenticationWechatModule,
@@ -16,32 +14,16 @@ import type {
 
 const WX_LOGIN_SCRIPT = "https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js";
 
-type ApolloLike = Apollo | ApolloClient;
-
 type MockingWechatHost = {
   getCapabilities(): Promise<{ enabled: boolean; wechatWeb: boolean }>;
   renderWechatQr(overrides?: AuthenticationWechatRenderOverrides): Promise<void>;
 };
-
-async function mutate<T>(
-  client: ApolloLike,
-  options: { mutation: unknown; variables: Record<string, unknown>; context?: Record<string, unknown> },
-): Promise<T> {
-  const result = (client as Apollo).mutate<T>(options as never) as unknown;
-  if (isObservable(result)) {
-    const response = await firstValueFrom(result as import("rxjs").Observable<{ data: T }>);
-    return response.data;
-  }
-  const response = await (result as Promise<{ data: T }>);
-  return response.data;
-}
 
 export function createAuthenticationWechatModule(
   injector: Injector,
   options: Readonly<GeexAuthenticationWechatOptions>,
 ): AuthenticationWechatModule {
   const apollo = () => injector.get(Apollo);
-  const oauth = () => injector.get(OAuthService);
 
   const getConfig = (overrides?: Partial<GeexAuthenticationWechatOptions>): GeexAuthenticationWechatOptions => {
     const merged = { ...options, ...overrides };
@@ -75,23 +57,21 @@ export function createAuthenticationWechatModule(
   };
 
   const establishSession = (sessionOptions: EstablishSessionOptions): void => {
-    // Hand Geex token to IdP; browser leaves this page and returns via OIDC callback,
-    // which is then consumed once by GeexStartupService.tryOidcCodeCallback.
-    oauth().initCodeFlow(sessionOptions.returnUrl ?? "/", { access_token: sessionOptions.token });
+    injector.get(GeexAuthLogin).start(sessionOptions.returnUrl ?? "/", { token: sessionOptions.token });
   };
 
   const resolveLogin = async (params: {
     loginProvider: WechatLoginProvider;
     code: string;
   }): Promise<ResolveLoginResult> => {
-    const data = await mutate<{ resolveLogin: ResolveLoginResult }>(apollo(), {
-      mutation: RESOLVE_LOGIN,
-      variables: {
-        loginProvider: params.loginProvider,
-        code: params.code,
-      },
-    });
-    return data.resolveLogin;
+    const { data } = await firstValueFrom(apollo().mutate({
+      mutation: RESOLVE_LOGIN, variables: params, errorPolicy: "none",
+    }));
+    const result = data?.resolveLogin;
+    if (!result || !(result.isLinked ? result.session?.token : result.userLoginLinkToken)) {
+      throw new Error("Missing login session or account link.");
+    }
+    return result;
   };
 
   const module: AuthenticationWechatModule = {
@@ -138,22 +118,17 @@ export function createAuthenticationWechatModule(
     },
     resolveLogin,
     linkLogin: async (userLoginLinkToken, context) => {
-      const data = await mutate<{
-        linkLogin: { token?: string | null; userId: string; loginProvider: string };
-      }>(apollo(), {
-        mutation: LINK_LOGIN,
-        variables: { userLoginLinkToken },
-        context,
-      });
+      const { data } = await firstValueFrom(apollo().mutate({
+        mutation: LINK_LOGIN, variables: { userLoginLinkToken }, context, errorPolicy: "none",
+      }));
+      if (!data?.linkLogin?.userId) throw new Error("Account link was not confirmed.");
       return data.linkLogin;
     },
     registerAndLinkLogin: async params => {
-      const data = await mutate<{
-        registerAndLinkLogin: { token?: string | null; userId: string; loginProvider: string };
-      }>(apollo(), {
-        mutation: REGISTER_AND_LINK_LOGIN,
-        variables: params,
-      });
+      const { data } = await firstValueFrom(apollo().mutate({
+        mutation: REGISTER_AND_LINK_LOGIN, variables: { request: params }, errorPolicy: "none",
+      }));
+      if (!data?.registerAndLinkLogin?.userId) throw new Error("Registration was not confirmed.");
       return data.registerAndLinkLogin;
     },
     establishSession,

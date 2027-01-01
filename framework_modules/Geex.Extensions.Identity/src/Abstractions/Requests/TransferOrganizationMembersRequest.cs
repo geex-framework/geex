@@ -3,9 +3,25 @@ using MediatX;
 
 namespace Geex.Extensions.Identity.Requests;
 
-public sealed record TransferOrganizationMembersRequest : IRequest<bool>
+public abstract record OrganizationTransferScope
 {
+    public string? SourceOrgId { get; init; }
+    public string? TargetOrgId { get; init; }
     public string SourceOrgCode { get; set; } = "";
     public string TargetOrgCode { get; set; } = "";
-    public List<string> UserIds { get; set; } = new();
 }
+
+public sealed record PreviewOrganizationMemberTransferRequest : OrganizationTransferScope
+{
+    public required List<string> UserIds { get; init; }
+}
+
+public sealed record TransferOrganizationMembersRequest : OrganizationTransferScope, IRequest<bool>
+{
+    /// <summary>pims 旧契约：仅传用户 Id 列表时由 PIMS 宿主兼容处理直接按编码转移。</summary>
+    public List<string>? UserIds { get; set; }
+    public List<RevisionTarget>? Members { get; set; }
+}
+
+public sealed record OrganizationMemberTransfer(
+    string UserId, string Revision, string Username, List<string> Before, List<string> After);

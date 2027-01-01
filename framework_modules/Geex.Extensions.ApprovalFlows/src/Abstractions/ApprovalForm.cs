@@ -5,6 +5,8 @@ using System.Linq;
 using Geex.Extensions.Identity;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Entities;
 using Volo.Abp;
 
 namespace Geex.Extensions.ApprovalFlows;
@@ -17,7 +19,7 @@ public class ApprovalFormField
     public string Name { get; set; } = "";
     public ApprovalFormFieldType Type { get; set; }
     public bool Required { get; set; }
-    public List<string> Options { get; set; } = [];
+    public List<string> Options { get; set => field = value ?? []; } = [];
 
     [HotChocolate.GraphQLIgnore]
     public ApprovalFormField Copy() => new()
@@ -50,11 +52,14 @@ public static class ApprovalFormValidation
     public static void Users(IUnitOfWork uow, IEnumerable<string?> userIds, string? orgCode = null)
     {
         var ids = userIds.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+        if (ids.Count == 0) return;
+        // pims 保留（覆盖层 approval-close 原生移植）：内置超管账号跨租户解析，普通用户仍受租户过滤。
+        // 普通用户显式 InTenant 限定：pims 全局过滤器在宿主上下文放行全部，人员校验不能依赖全局过滤器兜底。
+        var tenant = uow.ServiceProvider.GetService<ICurrentTenant>()?.Code;
         var tenantUserIds = ids.Where(x => x != GeexConstants.SuperAdminId).ToList();
-        var users = uow.Query<IUser>().Where(x => tenantUserIds.Contains(x.Id) && x.IsEnable).ToList();
+        var users = uow.Query<IUser>().InTenant(tenant).Where(x => tenantUserIds.Contains(x.Id) && x.IsEnable).ToList();
         if (ids.Contains(GeexConstants.SuperAdminId))
         {
-            // The built-in host account is resolved across tenants; ordinary users retain their tenant filter.
             using (uow.DbContext.DisableDataFilters(typeof(ITenantFilteredEntity)))
             {
                 var superAdmin = uow.Query<IUser>().SingleOrDefault(x => x.Id == GeexConstants.SuperAdminId && x.IsEnable);
@@ -62,7 +67,10 @@ public static class ApprovalFormValidation
             }
         }
         if (users.Count != ids.Count)
-            throw new UserFriendlyException("所选人员不存在或已停用, 请重新选择.");
+            // 人员无效提示属宿主契约：PIMS 保留旧文案，Geex 宿主保留 V11 文案。
+            throw new UserFriendlyException(uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true
+                ? "所选人员不存在或已停用, 请重新选择."
+                : "流程人员须为当前租户的启用账号, 请核实登录账号和所选人员.");
         if (orgCode != null && users.Any(x => x.Id != GeexConstants.SuperAdminId && !x.OrgCodes.Contains(orgCode)))
             throw new UserFriendlyException("所选人员无权访问流程所属组织, 请重新选择具有该组织访问权的人员.");
     }
@@ -85,7 +93,7 @@ public static class ApprovalFormValidation
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in fields)
         {
-            if (string.IsNullOrWhiteSpace(field.Key) || !keys.Add(field.Key) || string.IsNullOrWhiteSpace(field.Name)
+            if (field == null || string.IsNullOrWhiteSpace(field.Key) || !keys.Add(field.Key) || string.IsNullOrWhiteSpace(field.Name)
                 || !Enum.IsDefined(field.Type))
                 throw new UserFriendlyException("表单字段名称/标识/类型无效或标识重复.");
             if (field.Type is ApprovalFormFieldType.Select or ApprovalFormFieldType.MultiSelect)
@@ -104,7 +112,8 @@ public static class ApprovalFormValidation
         var supplied = new Dictionary<string, ApprovalFormValue>(StringComparer.Ordinal);
         foreach (var value in values)
         {
-            if (!definitions.TryGetValue(value.Key, out var field) || !supplied.TryAdd(value.Key, value))
+            if (string.IsNullOrWhiteSpace(value?.Key) || !definitions.TryGetValue(value.Key, out var field)
+                || !supplied.TryAdd(value.Key, value))
                 throw new UserFriendlyException("表单值包含未知或重复字段.");
             if (value.Values == null || value.Values.Any(x => x == null))
                 throw new UserFriendlyException($"{field.Name} 的字段值无效.");

@@ -57,6 +57,51 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
+        public async Task EditSettingDistinguishesMissingValueAndExplicitNull()
+        {
+            var definition = TestModuleSettings.GlobalSetting;
+            var value = ObjectId.GenerateNewId().ToString();
+            using var client = SuperAdminClient;
+            const string edit = "mutation($request: EditSettingRequest!) { editSetting(request: $request) { id value } }";
+            var (created, _) = await client.PostGqlRequest(edit, new { request = new { name = definition.Name, revision = await client.ReadWriteRevision(definition), scope = "Global", value } });
+            var id = created["data"]!["editSetting"]!["id"]!.GetValue<string>();
+            var (omitted, _) = await client.PostGqlRequest(edit,
+                new { request = new { name = definition.Name, revision = await client.ReadWriteRevision(definition), scope = "Global" } }, ignoreError: true);
+            omitted["errors"].ShouldNotBeNull();
+            using (var check = RootService.CreateScope())
+                check.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ISetting>()
+                    .Single(x => x.Id == id).Value!.GetValue<string>().ShouldBe(value);
+            var (cleared, _) = await client.PostGqlRequest("""
+                mutation($name: SettingDefinition!, $revision: String!) {
+                    editSetting(request: { name: $name, scope: Global, revision: $revision, value: null }) { id value }
+                }
+                """, new { name = definition.Name, revision = await client.ReadWriteRevision(definition) });
+            cleared["data"]!["editSetting"]!["value"].ShouldBeNull();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ISetting>().Single(x => x.Id == id).Value.ShouldBeNull();
+        }
+
+        [Fact]
+        public async Task PersonalSettingMutationCanOnlyWriteTheCurrentUser()
+        {
+            var owner = GeexConstants.SuperAdminId;
+            var other = ObjectId.GenerateNewId().ToString();
+            using var client = SuperAdminClient;
+            const string write = """
+                mutation($name: SettingDefinition!, $id: String!) {
+                    editSetting(request: { name: $name, scope: User, scopedKey: $id, revision: "", value: "本人" }) { scopedKey }
+                }
+                """;
+            var name = TestModuleSettings.UserSetting.Name;
+            var (saved, _) = await client.PostGqlRequest(write, new { name, id = owner });
+            saved["data"]!["editSetting"]!["scopedKey"]!.GetValue<string>().ShouldBe(owner);
+            var (denied, _) = await client.PostGqlRequest(write, new { name, id = other }, ignoreError: true);
+            denied["errors"].ShouldNotBeNull();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<ISetting>().Any(x => x.ScopedKey == other).ShouldBeFalse();
+        }
+
+        [Fact]
         public async Task EditSettingMutationShouldWork()
         {
             // Arrange
@@ -66,14 +111,14 @@ namespace Geex.Tests.FeatureTests
             // Act & Assert - GraphQL mutations are handled by the framework's scope management
             var client = this.SuperAdminClient;
             var query = """
-                mutation($name: SettingDefinition!, $value: Any!) {
-                    editSetting(request: { scope: Global, scopedKey: null, name: $name, value: $value }) {
+                mutation($name: SettingDefinition!, $value: Any!, $revision: String!) {
+                    editSetting(request: { scope: Global, scopedKey: null, name: $name, revision: $revision, value: $value }) {
                         id name scope scopedKey value __typename
                     }
                 }
                 """;
 
-            var (responseData, responseString) = await client.PostGqlRequest( query, new { name = testSettingName.Name, value = testValue });
+            var (responseData, responseString) = await client.PostGqlRequest( query, new { name = testSettingName.Name, revision = await client.ReadWriteRevision(testSettingName), value = testValue });
 
             ((string)responseData["data"]["editSetting"]["name"]).ShouldBe(testSettingName.Name);
             ((string)responseData["data"]["editSetting"]["value"]).ShouldBe(testValue);
@@ -94,7 +139,8 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = targetSettingName,
-                    Value = testValue
+                    Revision = await setupUow.ReadOverrideRevision(targetSettingName, SettingScopeEnumeration.Global, null),
+                    Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
             }
@@ -131,14 +177,14 @@ namespace Geex.Tests.FeatureTests
             // Act - Edit setting using GraphQL
             var client = this.SuperAdminClient;
             var editQuery = """
-                mutation($name: SettingDefinition!, $value: Any!) {
-                    editSetting(request: { scope: Global, scopedKey: null, name: $name, value: $value }) {
+                mutation($name: SettingDefinition!, $value: Any!, $revision: String!) {
+                    editSetting(request: { scope: Global, scopedKey: null, name: $name, revision: $revision, value: $value }) {
                         id name scope scopedKey value __typename
                     }
                 }
                 """;
 
-            var (editResponseData, _) = await client.PostGqlRequest( editQuery, new { name = testSettingName.Name, value = testValue });
+            var (editResponseData, _) = await client.PostGqlRequest( editQuery, new { name = testSettingName.Name, revision = await client.ReadWriteRevision(testSettingName), value = testValue });
 
             // Assert - Edit successful
             ((string)editResponseData["data"]["editSetting"]["name"]).ShouldBe(testSettingName.Name);
@@ -174,14 +220,14 @@ namespace Geex.Tests.FeatureTests
             // Act & Assert - GraphQL mutation
             var client = this.SuperAdminClient;
             var query = """
-                mutation($name: SettingDefinition!, $value: Any!) {
-                    editSetting(request: { scope: Global, scopedKey: null, name: $name, value: $value }) {
+                mutation($name: SettingDefinition!, $value: Any!, $revision: String!) {
+                    editSetting(request: { scope: Global, scopedKey: null, name: $name, revision: $revision, value: $value }) {
                         name value __typename
                     }
                 }
                 """;
 
-            var (responseData, responseString) = await client.PostGqlRequest( query, new { name = testSettingName.Name, value = complexValue });
+            var (responseData, responseString) = await client.PostGqlRequest( query, new { name = testSettingName.Name, revision = await client.ReadWriteRevision(testSettingName), value = complexValue });
 
             ((string)responseData["data"]["editSetting"]["name"]).ShouldBe(testSettingName);
         }
@@ -201,7 +247,8 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Global,
                     ScopedKey = null,
                     Name = testSettingName,
-                    Value = testValue
+                    Revision = await setupUow.ReadOverrideRevision(testSettingName, SettingScopeEnumeration.Global, null),
+                    Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
             }
@@ -243,6 +290,7 @@ namespace Geex.Tests.FeatureTests
                     Scope = SettingScopeEnumeration.Tenant,
                     ScopedKey = tenantCode,
                     Name = TestModuleSettings.TenantSetting,
+                    Revision = await setupUow.ReadOverrideRevision(TestModuleSettings.TenantSetting, SettingScopeEnumeration.Tenant, tenantCode),
                     Value = JsonValue.Create(testValue)
                 });
                 await setupUow.SaveChanges();
@@ -254,7 +302,7 @@ namespace Geex.Tests.FeatureTests
 
             var query = """
                 query {
-                    settings(request: { scope: Tenant }) {
+                    settings(request: { scope: Tenant, settingDefinitions: [TenantSetting] }) {
                         items { name scope scopedKey value }
                         totalCount
                     }
@@ -264,7 +312,9 @@ namespace Geex.Tests.FeatureTests
             responseString.ShouldNotContain("errors");
             var items = responseData["data"]["settings"]["items"].AsArray();
             items.Count.ShouldBeGreaterThan(0);
-            items.Any(x => (string)x["value"] == testValue).ShouldBeTrue();
+            var row = Assert.Single(items, item => (string)item!["name"]! == TestModuleSettings.TenantSetting.Name)!;
+            row["value"]!.GetValue<string>().ShouldBe(testValue);
+            row["scopedKey"]!.GetValue<string>().ShouldBe(tenantCode);
         }
     }
 }

@@ -1,9 +1,9 @@
 using Geex.Extensions.AuditLogs;
-using Geex.Extensions.AuditLogs.Utils;
 using Geex.Gql.Types;
 using Geex.Gql;
 using Geex.Storage;
 using HotChocolate;
+using HotChocolate.Language;
 using HotChocolate.Types;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +28,45 @@ namespace Geex.Tests.SchemaTests
     [Collection(nameof(TestsCollection))]
     public class AuditLogsTypeInterceptorTests : TestsBase
     {
+        [Fact]
+        public void CaptchaAndFederatedLoginCodesAreProtectedInAuditPayloads()
+        {
+            var doc = Utf8GraphQLParser.Parse("""
+                mutation Login($ticket: String!) {
+                  federateAuthenticate(request: {code: $ticket}) { token }
+                  generateCaptcha(request: {purpose: PASSWORD_LOGIN}) { key }
+                }
+                """);
+            var log = new GraphQlLogData(doc, doc.Definitions.OfType<OperationDefinitionNode>().Single(), ScopedService.GetRequiredService<ISchema>().MutationType);
+            Assert.DoesNotContain("sentinel", log.ProtectJson("""{"ticket":"sentinel-ticket"}"""));
+            var captcha = log.ProtectJson("""{"Key":"sentinel-key","Code":"sentinel-value","Purpose":"PasswordLogin"}""");
+            Assert.DoesNotContain("sentinel", captcha);
+            Assert.Contains("PasswordLogin", captcha);
+        }
+
+        [Theory]
+        [InlineData("resolveLogin")]
+        [InlineData("linkLogin")]
+        [InlineData("registerAndLinkLogin")]
+        [InlineData("federateAuthenticate")]
+        [InlineData("generateCaptcha")]
+        [InlineData("createTenant")]
+        public void LogFieldsFollowTheRegisteredMutation(string name)
+        {
+            var root = ScopedService.GetRequiredService<ISchema>().MutationType!;
+            var document = Utf8GraphQLParser.Parse($$"""
+                mutation Example($v: String = "value") {
+                    action: {{name}}(request: {code: $v}) { alias: key }
+                }
+                """);
+            var log = new GraphQlLogData(document, document.Definitions.OfType<OperationDefinitionNode>().Single(), root);
+            var payload = log.ProtectJson("""{"v":"value","action":{"alias":"result-key","code":"result-code"}}""");
+            Assert.Equal(name == "createTenant", log.Query.Contains("value"));
+            Assert.Equal(name == "createTenant", payload.Contains("value"));
+            Assert.Equal(name == "createTenant", payload.Contains("result-code"));
+            Assert.Equal(name != "generateCaptcha", payload.Contains("result-key"));
+        }
+
         public AuditLogsTypeInterceptorTests(TestApplicationFactory factory) : base(factory)
         {
         }
@@ -45,18 +84,13 @@ namespace Geex.Tests.SchemaTests
         }
 
         [Fact]
-        public async Task AuthenticationMutationShouldBePatched()
+        public void EachBuiltInAuthenticationMutationIsAuditedOnce()
         {
-            // Arrange
-            
-            var schema = ScopedService.GetService<ISchema>();
-            var toBePatchFieldNames = AuditLogsTypeInterceptor.ToBePatchedBuiltInOperations.SelectMany(x => x.Value);
-            foreach (var fieldName in toBePatchFieldNames)
-            {
-                var field1 = schema.MutationType.Fields.FirstOrDefault(x => x.Name.Equals(fieldName, StringComparison.InvariantCultureIgnoreCase));
-                var match = field1.Directives.FirstOrDefault(x => x.Type.Name == AuditDirectiveType.DirectiveName);
-                match.ShouldNotBeNull();
-            }
+            var fields = ScopedService.GetRequiredService<ISchema>().MutationType!.Fields;
+            string[] expected = ["authenticate", "federateAuthenticate", "resolveLogin", "linkLogin",
+                "registerAndLinkLogin", "register", "cancelAuthentication"];
+            foreach (var name in expected)
+                Assert.Single(fields[name].Directives, directive => directive.Type.Name == AuditDirectiveType.DirectiveName);
         }
     }
 }

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using System.Threading.Tasks;
 using NetCasbin.Persist;
 using NetCasbin.Persist.FileAdapter;
@@ -44,6 +45,32 @@ namespace NetCasbin.UnitTest
                     await _asyncCallback.Invoke();
                 }
                 AsyncCalled = true;
+            }
+        }
+
+        [Fact]
+        public async Task ReloadFromWatcherUsesTheNewRoleAssignments()
+        {
+            var file = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(file, "p, reviewer, orders, read\ng, alice, reviewer");
+                var watcher = new SampleWatcher();
+                var enforcer = new Enforcer("examples/rbac_model.conf", file);
+                enforcer.SetWatcher(watcher);
+                Assert.True(enforcer.Enforce("alice", "orders", "read"));
+                Assert.False(enforcer.Enforce("bob", "orders", "read"));
+
+                File.WriteAllText(file, "p, reviewer, orders, read\ng, bob, reviewer");
+                await watcher.UpdateAsync();
+
+                Assert.Equal(new[] { "reviewer" }, enforcer.GetRolesForUser("bob"));
+                Assert.True(enforcer.Enforce("bob", "orders", "read"));
+                Assert.False(enforcer.Enforce("alice", "orders", "read"));
+            }
+            finally
+            {
+                File.Delete(file);
             }
         }
 

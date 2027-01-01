@@ -13,10 +13,14 @@ describe("provideGeexBackgroundJob", () => {
     assert.match(source, /provideGeexModuleContribution/);
   });
 
-  it("queries jobState with nested executionHistories", () => {
+  it("loads just the requested job history page separately from the list", () => {
     const gql = fs.readFileSync(path.join(__dirname, "graphql.ts"), "utf8");
-    assert.match(gql, /executionHistories/);
+    const [list, details] = gql.split("export const GQL_JOB_HISTORY");
+    assert.doesNotMatch(list, /executionHistories/);
+    assert.match(details, /id: \{ eq: \$id \}/);
+    assert.match(details, /executionHistories\(skip: \$skip, take: \$take\)/);
     const moduleSource = fs.readFileSync(path.join(__dirname, "background-job.module.ts"), "utf8");
     assert.match(moduleSource, /loadJobStates/);
+    assert.match(moduleSource, /loadJobHistory/);
   });
 });

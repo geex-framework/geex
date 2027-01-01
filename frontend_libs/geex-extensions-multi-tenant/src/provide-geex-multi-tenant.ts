@@ -1,6 +1,7 @@
 import { EnvironmentProviders, InjectionToken, Injector, makeEnvironmentProviders } from "@angular/core";
 import { provideGeexModuleContribution } from "@geexcode/geex-angular";
 import { createMultiTenantModule } from "./multi-tenant.module";
+import { isTenantMenuVisible } from "./multi-tenant.navigation";
 import type { MultiTenantModule } from "./multi-tenant.types";
 
 export interface GeexMultiTenantOptions {
@@ -17,6 +18,7 @@ export function provideGeexMultiTenant(
   return makeEnvironmentProviders([
     { provide: GEEX_MULTI_TENANT_OPTIONS, useValue: options },
     provideGeexModuleContribution({
+      isMenuVisible: isTenantMenuVisible,
       createModules: ({ injector }) => ({
         multiTenant: (options.createMultiTenantModule ?? createMultiTenantModule)(injector),
       }),

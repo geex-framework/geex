@@ -429,6 +429,12 @@ namespace NetCasbin
         public void BuildRoleLinks()
         {
             model.BuildRoleLinks();
+            // The matcher caches role checks independently of the optional final decision cache.
+            ExpressionHandler.SetGFunctions();
+            if (autoCleanEnforceCache)
+            {
+                EnforceCache?.Clear();
+            }
         }
 
         #region Enforce

@@ -43,19 +43,3 @@ namespace Geex.Analyzer.TestCode.MediatRTests
         }
     }
 }
-
-// 提供MediatX命名空间以便测试
-namespace MediatX
-{
-    public interface IMediator { }
-    public interface IRequest<T> { }
-    public interface IRequestHandler<TRequest, TResponse> where TRequest : IRequest<TResponse>
-    {
-        Task<TResponse> Handle(TRequest request, CancellationToken cancellationToken);
-    }
-    public interface IEvent { }
-    public interface IEventHandler<TEvent> where TEvent : IEvent
-    {
-        Task Handle(TEvent @event, CancellationToken cancellationToken);
-    }
-}

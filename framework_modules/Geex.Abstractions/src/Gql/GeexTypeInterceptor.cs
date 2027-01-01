@@ -2,10 +2,13 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Geex.Gql.Extensions;
 using Geex.Gql.Types;
+
+using Microsoft.Extensions.DependencyInjection;
 
 using HotChocolate;
 using HotChocolate.Configuration;
@@ -126,6 +129,37 @@ namespace Geex.Gql
 
             ProcessOneOfConfiguration(completionContext, definition, runtimeType);
             ProcessInputFieldDefaults(completionContext, definition, runtimeType);
+            ProcessLegacyRevisionNullability(completionContext, definition, runtimeType);
+            ProcessLegacyInputFieldVisibility(completionContext, definition, runtimeType);
+        }
+
+        private static void ProcessLegacyInputFieldVisibility(ITypeCompletionContext completionContext,
+            InputObjectTypeDefinition definition, Type runtimeType)
+        {
+            if (runtimeType.FullName != "Geex.Extensions.Identity.Requests.EditUserRequest" ||
+                completionContext.Services.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true) return;
+            var username = definition.Fields.FirstOrDefault(x => x.Name == "username");
+            if (username != null) username.Ignore = true;
+        }
+
+        // pims 壳 3：PIMS 宿主（注册 LegacyIdentityBehaviorOptions）的 revision 输入字段按旧契约可空，
+        // 由处理器以当前实体版本补齐；Geex 宿主保持 V11 required 非空 schema（并发安全契约不变）。
+        private void ProcessLegacyRevisionNullability(ITypeCompletionContext completionContext,
+            InputObjectTypeDefinition definition, Type runtimeType)
+        {
+            if (runtimeType.FullName is not ("Geex.Extensions.ApprovalFlows.Requests.ApproveApprovalFlowNodeRequest"
+                or "Geex.Extensions.ApprovalFlows.Requests.EditApprovalFlowRequest"
+                or "Geex.Extensions.Messaging.Requests.DeleteMessageDistributionsRequest"
+                or "Geex.Extensions.Messaging.Requests.DeleteMessageRequest"
+                or "Geex.Extensions.Identity.Requests.SetRoleDefaultRequest")) return;
+            if (completionContext.Services.GetService<LegacyIdentityBehaviorOptions>()?.Enabled != true) return;
+            var fieldNames = runtimeType.FullName == "Geex.Extensions.Identity.Requests.SetRoleDefaultRequest"
+                ? new[] { "revision", "defaultRoleRevision" } : new[] { "revision" };
+            foreach (var fieldName in fieldNames)
+            {
+                var field = definition.Fields.FirstOrDefault(x => x.Name == fieldName);
+                if (field != null) field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
+            }
         }
 
         private void ProcessOneOfConfiguration(ITypeCompletionContext completionContext,
@@ -155,18 +189,22 @@ namespace Geex.Gql
 
                 foreach (var field in definition.Fields)
                 {
-                    if (field.Property?.GetValue(instance) != field.RuntimeDefaultValue)
+                    // The uninitialized CLR value of a required property is not an input default.
+                    if (field.Property?.IsDefined(typeof(RequiredMemberAttribute), inherit: false) == true) continue;
+                    var value = field.Property?.GetValue(instance);
+                    // An omitted Optional<T> must not become a GraphQL default literal.
+                    if (value is IOptional optional)
+                    {
+                        if (!optional.HasValue) continue;
+                        value = optional.Value;
+                    }
+
+                    if (value != field.RuntimeDefaultValue)
                     {
                         field.Type = completionContext.TypeInspector.MarkTypeRefNullable(field.Type);
 
-                        if (field.DefaultValue == null)
-                        {
-                            var value = field.Property?.GetValue(instance);
-                            if (value != null)
-                            {
-                                field.DefaultValue = Utils.CreateValueNode(value);
-                            }
-                        }
+                        if (field.DefaultValue == null && value != null)
+                            field.DefaultValue = Utils.CreateValueNode(value);
                     }
                 }
             }

@@ -1,6 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Elasticsearch.Net;
 using Geex.Extensions.Logging.Commom;
 
@@ -11,7 +13,6 @@ namespace Geex.Extensions.Logging.Elasticsearch
         private static readonly Regex _indexFormatRegex = new Regex(@"^(.*)(?:\{0\:.+\})(.*)$");
         private readonly EsLoggerOptions _options;
         private readonly Func<LogMessage, string> _indexDecider;
-        private readonly bool _registerTemplateOnStartup;
         private readonly string _templateName;
         private readonly string _templateMatchString;
 
@@ -40,11 +41,6 @@ namespace Geex.Extensions.Logging.Elasticsearch
                 options.ConnectionPool = new SingleNodeConnectionPool(new Uri(options.ElasticsearchUrl));
             }
 
-            if (options.FailureCallback == default)
-            {
-                options.FailureCallback = message => Console.WriteLine("failed push log: " + message.Message);
-            }
-
             var configuration = new ConnectionConfiguration(options.ConnectionPool, options.Connection, options.Serializer)
                 .RequestTimeout(options.ConnectionTimeout);
             if (!options.Username.IsNullOrEmpty())
@@ -54,11 +50,8 @@ namespace Geex.Extensions.Logging.Elasticsearch
             if (options.ModifyConnectionSettings != null)
                 configuration = options.ModifyConnectionSettings(configuration);
 
-            configuration.ThrowExceptions();
-
             _client = new ElasticLowLevelClient(configuration);
-            _registerTemplateOnStartup = options.AutoRegisterTemplate;
-            TemplateRegistrationSuccess = !_registerTemplateOnStartup;
+            TemplateRegistrationSuccess = !options.AutoRegisterTemplate;
         }
 
         public EsLoggerOptions Options => _options;
@@ -77,73 +70,28 @@ namespace Geex.Extensions.Logging.Elasticsearch
             return _indexDecider(e);
         }
 
-        public void RegisterTemplateIfNeeded()
+        public async Task RegisterTemplateIfNeededAsync(CancellationToken token)
         {
-            if (!_registerTemplateOnStartup) return;
+            if (TemplateRegistrationSuccess) return;
 
-            try
+            if (!_options.OverwriteTemplate)
             {
-                DynamicResponse result;
-                if (!_options.OverwriteTemplate)
+                var exists = await _client.Indices.TemplateExistsForAllAsync<BytesResponse>(_templateName, null, token);
+                if (exists.HttpStatusCode == 200)
                 {
-                    DynamicResponse templateExistsResponse;
-                    try
-                    {
-                        templateExistsResponse = _client.Indices.TemplateExistsForAll<DynamicResponse>(_templateName);
-                        if (templateExistsResponse.HttpStatusCode == 200)
-                        {
-                            TemplateRegistrationSuccess = true;
-                            return;
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        result = _client.Indices.PutTemplateForAll<DynamicResponse>(_templateName, GetTempatePostData());
-
-                        if (!result.Success)
-                        {
-                            ((IElasticsearchResponse)result).TryGetServerErrorReason(out var serverError);
-                            Console.WriteLine("Unable to create the template. {0}", serverError);
-                            TemplateRegistrationSuccess = false;
-                        }
-                        else
-                            TemplateRegistrationSuccess = true;
-                    }
-                }
-
-                result = _client.Indices.PutTemplateForAll<DynamicResponse>(_templateName, GetTempatePostData());
-
-                if (!result.Success)
-                {
-                    ((IElasticsearchResponse)result).TryGetServerErrorReason(out var serverError);
-                    Console.WriteLine("Unable to create the template. {0}", serverError);
-                    TemplateRegistrationSuccess = false;
-                }
-                else
                     TemplateRegistrationSuccess = true;
-
+                    return;
+                }
+                if (exists.HttpStatusCode != 404)
+                    throw exists.OriginalException ?? new InvalidOperationException("Elasticsearch template lookup failed.");
             }
-            catch (Exception ex)
-            {
-                TemplateRegistrationSuccess = false;
-                Console.WriteLine("Failed to create the template. {0}", ex);
-            }
-        }
 
-        private PostData GetTempatePostData()
-        {
-            //PostData no longer exposes an implict cast from object.  Previously it supported that and would inspect the object Type to
-            //determine if it it was a litteral string to write directly or if it was an object that it needed to serialse.  Now the onus is
-            //on us to tell it what type we are passing otherwise if the user specified the template as a json string it would be serialised again.
             var template = GetTemplateData();
-            if (template is string)
-            {
-                return PostData.String((string)template);
-            }
-            else
-            {
-                return PostData.Serializable(template);
-            }
+            PostData body = template is string text ? PostData.String(text) : PostData.Serializable(template);
+            var result = await _client.Indices.PutTemplateForAllAsync<BytesResponse>(_templateName, body, null, token);
+            if (!result.Success)
+                throw result.OriginalException ?? new InvalidOperationException("Elasticsearch template registration failed.");
+            TemplateRegistrationSuccess = true;
         }
 
         private object GetTemplateData()

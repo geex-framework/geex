@@ -16,8 +16,7 @@ public static class FlowSubmitGate
         var config = await GetConfiguration(uow);
         return config is JsonObject modules
             && modules[moduleKey] is JsonObject module
-            && module["useFlow"] is JsonValue value
-            && value.TryGetValue<bool>(out var enabled)
+            && ApprovalFlowSettings.TryReadUseFlow(module, out var enabled)
             && enabled;
     }
 
@@ -38,6 +37,7 @@ public static class FlowSubmitGate
         return setting?.Value ?? new JsonObject();
     }
 
+    // pims 旧入口：与 V11 internal 默认接口方法同程序集，可直接调用，状态校验由 ChangeStatus/ValidateTransition 完成。
     public static async Task DefaultSubmit<TInterface, TEntity>(IUnitOfWork uow, string[] ids, string? remark)
         where TInterface : IApproveEntity, IEntityBase where TEntity : TInterface
     {

@@ -1,7 +1,12 @@
-import { Directive, inject, OnDestroy, OnInit } from "@angular/core";
+import { DOCUMENT } from "@angular/common";
+import { DestroyRef, Directive, inject, isDevMode, NgZone, OnDestroy, OnInit } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
-import { ReuseTabComponent } from "@delon/abc/reuse-tab";
+import { ReuseItem, ReuseTabComponent, ReuseTabService } from "@delon/abc/reuse-tab";
+import { MenuService } from "@delon/theme";
 import { firstValueFrom, from } from "rxjs";
+import { inspectPageRegions } from "../layout/page-regions";
+import { GeexTabPolicy } from "./geex-tab-policy";
 import { GeexTabService } from "./geex-tab.service";
 
 @Directive({
@@ -19,13 +24,40 @@ import { GeexTabService } from "./geex-tab.service";
 })
 export class GeexTabMenuDirective {}
 
-@Directive({ selector: "reuse-tab[geexTabs]", standalone: true })
+@Directive({ selector: "reuse-tab[geexTabs]", exportAs: "geexTabs", standalone: true })
 export class GeexTabsDirective implements OnInit, OnDestroy {
   private readonly host = inject(ReuseTabComponent);
+  private readonly router = inject(Router);
+  private readonly reuse = inject(ReuseTabService);
   private readonly tabs = inject(GeexTabService);
+  private readonly policy = inject(GeexTabPolicy);
+  // Delon can refresh menu entries in place and emit the same array.
+  private readonly menuChanges = toSignal(inject(MenuService).change, { equal: () => false });
   private originalClose?: ReuseTabComponent["canClose"];
   private readonly originalContextMenu = this.host.contextMenuChange;
   private readonly originalTo = this.host._to;
+
+  constructor() {
+    if (isDevMode()) {
+      const doc = inject(DOCUMENT);
+      const dispose = inject(NgZone).runOutsideAngular(() => inspectPageRegions(doc));
+      inject(DestroyRef).onDestroy(dispose);
+    }
+  }
+
+  icon(item: ReuseItem): string | undefined {
+    const snapshot = item.url === this.router.url ? this.router.routerState.snapshot.root : this.reuse.get(item.url)?._snapshot;
+    const pageIcon = snapshot && this.reuse.getTruthRoute(snapshot).data["pageIcon"];
+    if (pageIcon !== undefined) return typeof pageIcon === "string" ? pageIcon.trim() || undefined : undefined;
+
+    this.menuChanges();
+    const path = this.policy.menuPath(item.url);
+    const icon = path.at(-1)?.icon ?? path.at(-2)?.icon;
+    if (typeof icon === "object" && icon?.type === "icon" && typeof icon.value === "string") {
+      return icon.value.trim() || undefined;
+    }
+    return undefined;
+  }
 
   ngOnInit(): void {
     this.originalClose = this.host.canClose;

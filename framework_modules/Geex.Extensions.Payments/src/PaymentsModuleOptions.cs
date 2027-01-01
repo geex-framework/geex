@@ -1,6 +1,7 @@
 namespace Geex.Extensions.Payments;
 
-public class PaymentsModuleOptions : GeexModuleOptions<PaymentsModule>
+// V11 GeexModuleOptions 已改为非泛型基类（模块泛型参数由 GeexModule<TModule, TModuleOptions> 承担）。
+public class PaymentsModuleOptions : GeexModuleOptions
 {
     public string ApiDomain { get; set; } = "https://api.shouqianba.com";
     public string ShouqianbaNotifyPath { get; set; } = "/payments/notify/shouqianba";

@@ -51,7 +51,7 @@ namespace MongoDB.Entities.Utilities
                         }
                         else
                         {
-                            if (!classMap.IsRootClass)
+                            if (!classMap.IsRootClass && !classMap.IsFrozen)
                             {
                                 classMap.SetIsRootClass(true);
                             }
@@ -59,7 +59,7 @@ namespace MongoDB.Entities.Utilities
                     }
                     else
                     {
-                        if (!classMap.IsRootClass)
+                        if (!classMap.IsRootClass && !classMap.IsFrozen)
                         {
                             classMap.SetIsRootClass(true);
                         }
@@ -104,7 +104,7 @@ namespace MongoDB.Entities.Utilities
                     }
                     else
                     {
-                        if (!classMap.IsRootClass)
+                        if (!classMap.IsRootClass && !classMap.IsFrozen)
                         {
                             classMap.SetIsRootClass(true);
                         }
@@ -112,7 +112,7 @@ namespace MongoDB.Entities.Utilities
                 }
                 else
                 {
-                    if (!classMap.IsRootClass)
+                    if (!classMap.IsRootClass && !classMap.IsFrozen)
                     {
                         classMap.SetIsRootClass(true);
                     }

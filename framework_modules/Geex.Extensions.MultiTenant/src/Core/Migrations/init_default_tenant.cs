@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 using Geex.Extensions.Authentication;
 using Geex.Extensions.Identity;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.MultiTenant.Core.Aggregates.Tenants;
 using Geex.Extensions.Requests.MultiTenant;
 using Geex.Migrations;
@@ -23,11 +24,8 @@ namespace Geex.Extensions.MultiTenant.Core.Migrations
         /// <inheritdoc />
         public override async Task UpgradeAsync(IUnitOfWork uow)
         {
-            var tenant = uow.Create(new CreateTenantRequest()
-            {
-                Code = "default",
-                Name = "默认租户",
-            });
+            // This migration moves the existing host identities, including the two built-in roles.
+            var tenant = uow.Attach(new Tenant("default", "默认租户"));
 
             var users = uow.Query<IUser>().Where(x => x.Id != GeexConstants.SuperAdminId);
             foreach (var user in users)
@@ -40,6 +38,8 @@ namespace Geex.Extensions.MultiTenant.Core.Migrations
             {
                 role.SetTenant(tenant.Code);
             }
+
+            DefaultRoleSelection.MoveHostSelectionToTenant(uow, tenant.Code);
 
             var orgs = uow.Query<IOrg>();
             foreach (var role in orgs)

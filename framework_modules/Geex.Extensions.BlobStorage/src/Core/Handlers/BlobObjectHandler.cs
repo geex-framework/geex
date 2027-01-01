@@ -27,7 +27,14 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
         public virtual async Task<IBlobObject> Handle(CreateBlobObjectRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Uow.Create(request);
+            if (request.IssueDownloadTicket && request.StorageType != BlobStorageType.Cache)
+                throw new InvalidOperationException("Temporary downloads require cache storage.");
+
+            var blob = new BlobObject(request, Uow, cancellationToken);
+            await blob.CompleteUploadAsync();
+            if (request.IssueDownloadTicket) blob.IssueDownloadTicket();
+
+            return blob;
         }
 
         public virtual Task<IQueryable<IBlobObject>> Handle(QueryRequest<IBlobObject> request, CancellationToken cancellationToken)
@@ -53,12 +60,16 @@ namespace Geex.Extensions.BlobStorage.Core.Handlers
 
         public virtual async Task Handle(DeleteBlobObjectRequest request, CancellationToken cancellationToken)
         {
+            // 逐实体走 V11 BlobObject.DeleteAsync：按各自 StorageType 触发物理存储清理，
+            // 且保持在 UoW 内，让宿主应用的 IPipelineBehavior 引用扫描围栏照常包裹执行。
             var blobObjects = Uow.Query<BlobObject>().Where(x => request.Ids.Contains(x.Id)).ToList();
 
             foreach (var blobObject in blobObjects)
             {
                 await blobObject.DeleteAsync(cancellationToken);
             }
+            // 与 pims 旧行为一致：请求处理器返回前提交删除（CountDocuments 等无会话读取立即可见），并触发 AfterCommit 物理清理。
+            await Uow.SaveChanges(cancellationToken);
         }
     }
 }

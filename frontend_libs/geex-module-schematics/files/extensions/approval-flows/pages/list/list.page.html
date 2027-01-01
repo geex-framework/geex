@@ -1,62 +1,51 @@
-<list-page-layout [title]="I18N.ApprovalFlows.listTitle || I18N.ApprovalFlows.title"
-                  [loading]="loading()"
-                  [total]="total()"
-                  [data]="data()"
-                  [pi]="pageIndex"
-                  [ps]="pageSize"
-                  [columns]="columns"
-                  [multiSort]="false"
-                  (refresh)="load()"
-                  (tableChange)="onTableChange($event)">
-  <form filters
-        nz-form
-        nzLayout="inline">
-    <nz-form-item><nz-form-label>流程分类</nz-form-label><nz-form-control>
-      <nz-select [(ngModel)]="tag" name="tag" nzAllowClear nzPlaceHolder="全部分类" style="min-width:160px">
-        @for (item of tags; track item) { <nz-option [nzLabel]="item" [nzValue]="item" /> }
-      </nz-select>
-    </nz-form-control></nz-form-item>
-    <nz-form-item>
-      <nz-form-label>{{ I18N.ApprovalFlows.name }}</nz-form-label>
-      <nz-form-control>
-        <input nz-input
-               [(ngModel)]="filterText"
-               name="filterText"
-               [placeholder]="I18N.ApprovalFlows.name"
-               (keyup.enter)="load()" />
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item>
-      <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
-      <nz-form-control>
-        <nz-tree-select
-          [(ngModel)]="filterOrgCodes"
-          name="filterOrgCodes"
-          org-tree-select-picker
-          style="min-width: 220px"
-          [nzPlaceHolder]="I18N.Identity.widget.selectOrg"
-        ></nz-tree-select>
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item>
+@if (paramsForm && params()) {
+  <list-page-layout [selection]="selection" [title]="I18N.ApprovalFlows.listTitle || I18N.ApprovalFlows.title"
+                    [loading]="loading()"
+                    [total]="total()"
+                    [data]="data()"
+                    [pi]="params().pi"
+                    [ps]="params().ps"
+                    [columns]="columns()"
+                    [multiSort]="false"
+                    (refresh)="refresh()"
+                    (tableChange)="tableChange($event)">
+    <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+      <geex-filter-bar (resetFilters)="reset()">
+        <nz-form-item><nz-form-label>{{ I18N.ApprovalFlows.tags.label }}</nz-form-label><nz-form-control>
+          <nz-select formControlName="tag" name="tag" nzAllowClear [nzPlaceHolder]="I18N.ApprovalFlows.tags.all" style="min-width:160px">
+            @for (item of tags; track item) { <nz-option [nzLabel]="item" [nzValue]="item" /> }
+          </nz-select>
+        </nz-form-control></nz-form-item>
+        <nz-form-item>
+          <nz-form-label>{{ I18N.ApprovalFlows.name }}</nz-form-label>
+          <nz-form-control>
+            <input nz-input
+                   formControlName="filterText"
+                   name="filterText"
+                   [placeholder]="I18N.ApprovalFlows.name" />
+          </nz-form-control>
+        </nz-form-item>
+        <nz-form-item>
+          <nz-form-label>{{ I18N.ApprovalFlows.orgCode }}</nz-form-label>
+          <nz-form-control>
+            <app-org-tree-select formControlName="filterOrgCodes" style="min-width: 220px" />
+          </nz-form-control>
+        </nz-form-item>
+      </geex-filter-bar>
+    </form>
+    <ng-template #headerAction>
       <button nz-button
               nzType="primary"
               type="button"
-              (click)="pageIndex = 1; load()">
+              (click)="add()">
         <i nz-icon
-           nzType="search"
-           nzTheme="outline"></i>{{ I18N.Common.action.search }}
+           nzType="plus"></i>
+        {{ I18N.Common.action.create }}
       </button>
-    </nz-form-item>
-  </form>
-  <ng-template #headerExtra>
-    <button nz-button
-            nzType="primary"
-            type="button"
-            (click)="add()">
-      <i nz-icon
-         nzType="plus"></i>
-      {{ I18N.Common.action.create }}
+    </ng-template>
+    <button selectedActions nz-button nzType="link" nzSize="small" nzDanger type="button"
+      [disabled]="!selectedData().length" [nzLoading]="mutation.pending()" (click)="batchDelete()">
+      <i nz-icon nzType="delete"></i>{{ I18N.Common.action.delete }}
     </button>
-  </ng-template>
-</list-page-layout>
+  </list-page-layout>
+}

@@ -1,5 +1,4 @@
 using System.Threading.Tasks;
-using Geex.Abstractions;
 using Geex.Extensions.Identity.Core.Entities;
 using Geex.Migrations;
 using Geex.MultiTenant;

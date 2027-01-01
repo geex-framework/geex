@@ -1,0 +1,17 @@
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat Code Coverage">
+        <Configuration>
+          <Format>cobertura,json</Format>
+          <ExcludeAssembliesWithoutSources>None</ExcludeAssembliesWithoutSources>
+          <Include>[Geex.*]*,[MediatX*]*</Include>
+          <Exclude>[*.Tests]*,[Geex.Analyzer.TestCode]*</Exclude>
+          <ExcludeByFile>**/obj/**,**/*.g.cs</ExcludeByFile>
+          <IncludeTestAssembly>false</IncludeTestAssembly>
+          <DeterministicReport>true</DeterministicReport>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

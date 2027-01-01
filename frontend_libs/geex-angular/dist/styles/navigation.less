@@ -1,0 +1,212 @@
+@geex-tab-active: #efedff;
+
+// Opt in only for white artwork. Delon retains its original link, image and accessible name.
+.geex-white-wordmark(@image, @split) {
+  .alain-default__header-logo-collapsed { background: @primary-color; border-radius: 8px; }
+  .alain-default__header-logo-expanded { filter: brightness(.3); }
+
+  @media (min-width: @mobile-min) {
+    @supports (mask-image: linear-gradient(black, black)) {
+      .alain-default:not(.alain-default__collapsed) .alain-default__header-logo-link {
+        display: flex;
+        align-items: center;
+        padding-inline-start: 1px;
+        .alain-default__header-logo-expanded { position: absolute; opacity: 0; animation: none; }
+        &::before {
+          content: '';
+          width: 126px;
+          height: @alain-default-header-hg - 1px;
+          background: linear-gradient(90deg, #6453d9 @split, #232947 @split);
+          mask: @image center left / contain no-repeat;
+        }
+      }
+    }
+  }
+}
+
+.alain-default__header {
+  border-bottom: 1px solid @border-color-split;
+  color: @geex-action;
+
+  .alain-default__nav { gap: 9px; }
+  .alain-default__nav-item {
+    min-width: 32px;
+    padding: 8px 4px;
+    border-radius: @geex-control-radius;
+    color: @geex-action;
+
+    &:hover, &:focus-visible { color: @link-color; background: @layout-body-background; }
+    nz-badge { color: inherit; }
+  }
+
+  .user-guide-link {
+    color: inherit;
+    &:hover { color: @link-color; }
+  }
+
+  theme-btn.theme-btn {
+    position: static;
+    z-index: auto;
+
+    .ant-avatar { color: #566481; background: transparent; box-shadow: none; }
+    svg { width: 17px; height: 17px; fill: currentColor; }
+  }
+
+  header-user {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-inline-start: 7px;
+
+    &::before { content: ''; width: 1px; height: 16px; background: @border-color-split; }
+    .ant-avatar { color: @link-color; background: @geex-tint; }
+  }
+
+  header-notify .ant-badge-count {
+    top: -3px;
+    right: -3px;
+    min-width: 16px;
+    padding: 0 4px;
+    color: #fff;
+    background: #df4660;
+    box-shadow: 0 0 0 1.5px #fff;
+    transform: translate(52%, -38%) scale(.9);
+  }
+}
+
+.alain-default__aside {
+  .sidebar-nav__group-title:not(:first-child) {
+    position: relative;
+    margin-top: 4px;
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0 15px auto;
+      height: 1px;
+      background: @geex-soft-border;
+    }
+  }
+
+  .sidebar-nav__item-icon { color: #586b89; margin-inline-end: 10px; }
+  .sidebar-nav__item-link:hover { background: @layout-body-background; }
+  .sidebar-nav__selected {
+    border-color: transparent;
+    > .sidebar-nav__item-link {
+      color: @heading-color;
+      font-weight: 600;
+      .sidebar-nav__item-icon { color: @link-color; }
+    }
+  }
+
+  .sidebar-nav__sub {
+    position: relative;
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0 auto 0 23px;
+      width: 1px;
+      background: @border-color-split;
+    }
+  }
+}
+
+// A selected group keeps its indent. Only the current destination gets a filled background.
+.alain-default:not(.alain-default__collapsed) .alain-default__aside {
+  .sidebar-nav__item-icon svg { width: 15px; height: 15px; }
+  .sidebar-nav__selected:not(:has(> .sidebar-nav__sub)) > .sidebar-nav__item-link {
+    color: @link-color;
+    margin-inline: 5px 8px;
+    border-radius: 6px;
+    background: @geex-tab-active;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 9px auto 9px 4px;
+      width: 3px;
+      border-radius: 2px;
+      background: @primary-color;
+    }
+  }
+  .sidebar-nav:not(.sidebar-nav__sub) > .sidebar-nav__selected:not(:has(> .sidebar-nav__sub)) > .sidebar-nav__item-link {
+    padding-inline-start: @alain-default-aside-nav-padding-left-right - 5px;
+  }
+  .sidebar-nav__sub .sidebar-nav__selected > .sidebar-nav__item-link::before { inset-inline-start: 14px; }
+  .sidebar-nav__depth1 > .sidebar-nav__selected:not(:has(> .sidebar-nav__sub)) > .sidebar-nav__item-link {
+    padding-inline-start: @alain-default-aside-nav-depth1-padding-left + @alain-default-aside-nav-icon-width - 5px;
+  }
+}
+
+.alain-default__collapsed .alain-default__aside .sidebar-nav__selected > .sidebar-nav__item-link {
+  background: @geex-tab-active;
+}
+
+.alain-default__content .content-main {
+  --geex-header-bleed: var(--geex-edge);
+  margin-inline: calc(var(--geex-edge) - @alain-default-content-padding);
+
+  &:not(:has(geex-page-header)) { padding-top: var(--geex-panel-gap); }
+}
+
+.alain-default__fixed .content-wrapper {
+  --geex-sticky-top: @alain-default-header-hg;
+}
+
+@media (min-width: @mobile-min) {
+  // Clipping alone lets Delon's top margin collapse through the shell and scroll a short page.
+  .alain-default { display: flow-root; overflow-x: clip; }
+
+  .alain-default__fixed .content-wrapper {
+    --geex-sticky-top: calc(@{alain-default-header-hg} + @{reuse-tab-height});
+
+    > reuse-tab[geexTabs] {
+      position: sticky;
+      left: auto;
+      right: auto;
+      background: @component-background;
+    }
+  }
+
+  .alain-default__hide-header .content-wrapper { --geex-sticky-top: @reuse-tab-height; }
+  .full-content__opened .content-wrapper { --geex-sticky-top: 0px; }
+}
+
+reuse-tab[geexTabs].reuse-tab__line {
+  padding: 3px calc(var(--geex-edge) - 3px);
+  border-bottom: 1px solid #e9edf5;
+
+  .ant-tabs-ink-bar { display: none; }
+
+  .ant-tabs-nav .ant-tabs-tab {
+    margin: 0;
+    & + .ant-tabs-tab { margin-inline-start: 4px; }
+    .ant-tabs-tab-btn {
+      height: @reuse-tab-height - 7px;
+      padding: 0;
+      border-radius: @geex-control-radius;
+      color: #54617d;
+      line-height: 20px;
+      text-shadow: none;
+    }
+
+    &:hover .ant-tabs-tab-btn { color: @link-color; background: @layout-body-background; }
+    &.ant-tabs-tab-active .ant-tabs-tab-btn {
+      color: @link-color;
+      font-weight: 600;
+      background: @geex-tab-active;
+      box-shadow: inset 0 0 0 1px #e5e1ff;
+    }
+
+    .reuse-tab__name {
+      display: flex;
+      align-items: center;
+      height: 100%;
+      padding: 0 20px 0 10px;
+    }
+
+    .reuse-tab__op { top: 50%; right: 4px; transform: translateY(-50%); }
+  }
+}
+
+.ant-dropdown-menu .reuse-tab__name { display: inline-block; width: 90%; }

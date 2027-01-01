@@ -103,7 +103,7 @@ namespace MongoDB.Entities.Utilities
             {
                 var property = current.GetProperty(
                     propertyName,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.FlattenHierarchy | BindingFlags.DeclaredOnly);
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
                 if (property != null && property.PropertyType.IsLazyEntityNavigation())
                 {
                     return property;

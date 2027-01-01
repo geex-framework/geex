@@ -1,7 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Geex.Extensions.Settings.Core;
 using Geex.Extensions.Settings.Requests;
 using Geex.Gql.Types;
 using HotChocolate.Data.Filters;
@@ -15,8 +14,8 @@ namespace Geex.Extensions.Settings.Gql
         protected override void Configure(IObjectTypeDescriptor<SettingQuery> descriptor)
         {
             descriptor.Field(x => x.Settings(default))
-                .UseOffsetPaging<ObjectType<Setting>>()
-                .UseFiltering<ISetting>(x =>
+                .UseOffsetPaging<ObjectType<ManagedSetting>>()
+                .UseFiltering<ManagedSetting>(x =>
                 {
                     x.BindFieldsExplicitly();
                     x.Field(y => y.Id);
@@ -39,7 +38,7 @@ namespace Geex.Extensions.Settings.Gql
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
-        public async Task<IQueryable<ISetting>> Settings(GetSettingsRequest request)
+        public async Task<IQueryable<ManagedSetting>> Settings(GetSettingsRequest request)
         {
             return await _uow.Request(request);
         }

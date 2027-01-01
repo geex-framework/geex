@@ -1,36 +1,25 @@
 @defer (when params()) {
-<list-page-layout [title]="I18N.Identity.role.listTitle"
+<list-page-layout [selection]="selection" [title]="I18N.Identity.role.listTitle"
                   [loading]="loading()"
                   [total]="total()"
                   [data]="data()"
                   [pi]="params().pi"
                   [ps]="params().ps"
-                  [selectedCount]="selectedData().length"
                   [columns]="columns()"
                   (refresh)="refresh()"
                   (tableChange)="tableChange($event)">
-  <form filters
-        nz-form
-        [formGroup]="paramsForm"
-        nzLayout="inline">
-    <nz-form-item>
-      <nz-form-label>{{ I18N.Common.list.name }}</nz-form-label>
-      <nz-form-control>
-        <input nz-input
-               [formControl]="paramsForm.controls.name" />
-      </nz-form-control>
-    </nz-form-item>
-    <nz-form-item>
-      <button (click)="refresh()"
-              nz-button
-              nzType="primary">
-        <i nz-icon
-           nzType="search"
-           nzTheme="outline"></i>{{ I18N.Common.action.search }}
-      </button>
-    </nz-form-item>
+  <form filters nz-form nzLayout="inline" [formGroup]="paramsForm" (ngSubmit)="search()">
+    <geex-filter-bar (resetFilters)="reset()">
+      <nz-form-item>
+        <nz-form-label>{{ I18N.Common.list.name }}</nz-form-label>
+        <nz-form-control>
+          <input nz-input
+                 [formControl]="paramsForm.controls.name" />
+        </nz-form-control>
+      </nz-form-item>
+    </geex-filter-bar>
   </form>
-  <ng-template #headerExtra>
+  <ng-template #headerAction>
     <button (click)="add()"
             nz-button
             nzType="primary"
@@ -40,9 +29,8 @@
       {{ I18N.Common.action.create }}
     </button>
   </ng-template>
-  <ng-container toolbar>
-    @if (can(AppPermission.identity_mutation_editRole)) {
-      <nz-divider nzType="vertical" />
+  <ng-container selectedActions>
+    @if (can(AppPermission.identity_mutation_deleteRole)) {
       <a (click)="batchDelete()"><i nz-icon
            nzType="delete"></i>
         {{ I18N.Common.action.delete }}
@@ -51,3 +39,30 @@
   </ng-container>
 </list-page-layout>
 }
+<ng-template #copyTpl>
+  @if (copySource(); as source) {
+    <p>{{ I18N.Identity.role.copyFrom }} <strong>{{ source.name }} ({{ source.code }})</strong></p>
+  }
+  <form nz-form [formGroup]="copyForm" nzLayout="vertical">
+    <nz-form-item>
+      <nz-form-label nzRequired nzFor="copyRoleCode">{{ I18N.Identity.role.targetCode }}</nz-form-label>
+      <nz-form-control [nzValidateStatus]="(copyCodeInvalid | async) ? 'error' : ''"
+                       [nzErrorTip]="copyForm.controls.toRoleCode.hasError('sameRole') ? I18N.Identity.role.copySameRole : I18N.Identity.role.copyCodeRequired">
+        <input nz-input id="copyRoleCode" formControlName="toRoleCode" />
+      </nz-form-control>
+    </nz-form-item>
+    <nz-form-item>
+      <nz-form-label nzFor="copyRoleName">{{ I18N.Identity.role.targetName }}</nz-form-label>
+      <nz-form-control [nzExtra]="I18N.Identity.role.copyNameHint">
+        <input nz-input id="copyRoleName" formControlName="toRoleName" />
+      </nz-form-control>
+    </nz-form-item>
+  </form>
+</ng-template>
+<ng-template #copyReviewTpl>
+  @if (copyReview(); as review) {
+    <p><strong>{{ copySource()?.name }} ({{ copySource()?.code }})</strong> → <strong>{{ review.targetName }} ({{ copyForm.controls.toRoleCode.value.trim() }})</strong></p>
+    <nz-alert nzType="warning" nzShowIcon class="mb-md" [nzMessage]="I18N.Identity.role.copyReplaceHint" />
+    <app-role-grant-impact [impact]="review.permissions" />
+  }
+</ng-template>

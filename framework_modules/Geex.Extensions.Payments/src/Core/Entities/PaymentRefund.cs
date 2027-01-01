@@ -134,7 +134,6 @@ public partial class PaymentRefund : Entity<PaymentRefund>, ITenantFilteredEntit
         {
             descriptor.Implements<InterfaceType<IPaymentRefund>>();
             descriptor.BindFieldsImplicitly();
-            descriptor.ConfigEntity();
         }
     }
 }

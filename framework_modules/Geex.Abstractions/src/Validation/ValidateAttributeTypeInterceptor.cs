@@ -1,3 +1,4 @@
+using System;
 using System.Reflection;
 using HotChocolate.Configuration;
 using HotChocolate.Types.Descriptors.Definitions;
@@ -50,6 +51,23 @@ namespace Geex.Validation
             }
         }
 
+        private static ValidateDirective Bind(ValidateAttribute attribute, Type input, string path)
+        {
+            try
+            {
+                return new ValidateDirective
+                {
+                    RuleKey = attribute.RuleKey,
+                    Rule = ValidateRule.FromRuleKey(attribute.RuleKey, input),
+                    Message = attribute.Message
+                };
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidOperationException($"Invalid validation on {path}. {error.Message}", error);
+            }
+        }
+
         private void ProcessArgumentAttributes(ArgumentDefinition argumentDefinition, ITypeCompletionContext completionContext, ILogger logger)
         {
             if (argumentDefinition.Parameter != null)
@@ -57,7 +75,8 @@ namespace Geex.Validation
                 var validateAttributes = argumentDefinition.Parameter.GetCustomAttributes<ValidateAttribute>();
                 foreach (var validateAttribute in validateAttributes)
                 {
-                    var directive = validateAttribute.ToDirective();
+                    var parameter = argumentDefinition.Parameter;
+                    var directive = Bind(validateAttribute, parameter.ParameterType, $"{parameter.Member.Name}.{parameter.Name}");
                     argumentDefinition.AddDirective(directive, completionContext.TypeInspector);
                     logger?.LogInformation($"Applied ValidateAttribute to argument: {argumentDefinition.Name}, RuleKey: {validateAttribute.RuleKey}");
                 }
@@ -71,7 +90,8 @@ namespace Geex.Validation
                 var validateAttributes = fieldDefinition.Property.GetCustomAttributes<ValidateAttribute>();
                 foreach (var validateAttribute in validateAttributes)
                 {
-                    var directive = validateAttribute.ToDirective();
+                    var property = fieldDefinition.Property;
+                    var directive = Bind(validateAttribute, property.PropertyType, $"{property.DeclaringType?.Name}.{property.Name}");
                     fieldDefinition.AddDirective(directive, completionContext.TypeInspector);
                     logger?.LogInformation($"Applied ValidateAttribute to input field: {fieldDefinition.Name}, RuleKey: {validateAttribute.RuleKey}");
                 }

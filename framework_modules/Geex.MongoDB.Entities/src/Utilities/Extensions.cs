@@ -306,13 +306,12 @@ namespace MongoDB.Entities
         {
             var enumerable = entities.ToList();
             if (!enumerable.Any()) return 0;
-            var dbContext = enumerable.FirstOrDefault()?.DbContext;
-            if (dbContext != null)
-            {
-                dbContext.Detach(enumerable);
-                return await dbContext.DeleteAsync(enumerable, cancellationToken);
-            }
-            return await DB.DeleteAsync<T>(enumerable.Select(x => x.Id), dbContext, cancellationToken);
+            var dbContext = enumerable[0].DbContext;
+            if (enumerable.Any(entity => !ReferenceEquals(entity.DbContext, dbContext)))
+                throw new InvalidOperationException("Entities must belong to the same database context.");
+            return dbContext != null
+                ? await dbContext.DeleteAsync<T>(enumerable, cancellationToken)
+                : await DB.DeleteAsync<T>(enumerable.Select(x => x.Id), cancellation: cancellationToken);
         }
 
         /// <summary>

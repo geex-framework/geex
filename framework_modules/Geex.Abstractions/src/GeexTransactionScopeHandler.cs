@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Transactions;
 using HotChocolate;
@@ -25,6 +25,7 @@ namespace Geex
     public GeexTransactionScope(IRequestContext context, TransactionScope transaction)
     {
       this.Context = context;
+      Storage.OperationDiagnostics.Current?.TransactionScope("started");
       this.Transaction = transaction;
       this.UowServices = context.Services.GetServices<IUnitOfWork>();
     }
@@ -50,12 +51,16 @@ namespace Geex
       flag = false;
       label_4:
       if (!flag)
+      {
+        Storage.OperationDiagnostics.Current?.TransactionScope("skipped");
         return;
+      }
       foreach (var unitOfWork in UowServices)
       {
         unitOfWork.SaveChanges().ConfigureAwait(false).GetAwaiter().GetResult();
       }
       this.Transaction.Complete();
+      Storage.OperationDiagnostics.Current?.TransactionScope("completed");
 
     }
 

@@ -1,4 +1,5 @@
 using Geex.Extensions.Identity;
+using Geex.Extensions.Identity.Core.Entities;
 using Geex.Extensions.Identity.Requests;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
@@ -152,13 +153,24 @@ namespace Geex.Tests.FeatureTests
 
             var (responseData, responseString) = await client.PostGqlRequest(query, new { code = testOrgCode, name = testOrgName });
 
+            responseData["errors"].ShouldBeNull(responseString);
             var createdOrg = responseData["data"]["createOrg"];
             ((string)createdOrg["code"]).ShouldBe(testOrgCode);
             ((string)createdOrg["name"]).ShouldBe(testOrgName);
+
+            var id = createdOrg["id"]!.GetValue<string>();
+            var (read, body) = await client.PostGqlRequest(
+                "query($id: String!) { orgs(filter: { id: { eq: $id } }) { items { id code name orgType } } }", new { id });
+            read["errors"].ShouldBeNull(body);
+            var saved = Assert.Single(read["data"]!["orgs"]!["items"]!.AsArray())!;
+            saved["id"]!.GetValue<string>().ShouldBe(id);
+            saved["code"]!.GetValue<string>().ShouldBe(testOrgCode);
+            saved["name"]!.GetValue<string>().ShouldBe(testOrgName);
+            saved["orgType"]!.GetValue<string>().ShouldBe("Default");
         }
 
         [Fact]
-        public async Task CreateSubOrgMutationShouldWork()
+        public async Task CreateSubOrgAndFilterByParentCode()
         {
             // Arrange - Prepare parent org data using separate scope
             var parentOrgCode = $"parentorg_{ObjectId.GenerateNewId()}";
@@ -200,10 +212,25 @@ namespace Geex.Tests.FeatureTests
             var createdOrg = responseData["data"]["createOrg"];
             ((string)createdOrg["code"]).ShouldBe(subOrgCode);
             ((string)createdOrg["parentOrgCode"]).ShouldBe(parentOrgCode);
+
+            var (children, text) = await client.PostGqlRequest("""
+                query($parent: String!) {
+                  orgs(filter: { code: { startsWith: $parent }, parentOrgCode: { eq: $parent } }) {
+                    items { code }
+                    totalCount
+                  }
+                }
+                """, new { parent = parentOrgCode });
+            children["errors"].ShouldBeNull(text);
+            var page = children["data"]!["orgs"]!;
+            page["totalCount"]!.GetValue<int>().ShouldBe(1);
+            page["items"]!.AsArray().Single()!["code"]!.GetValue<string>().ShouldBe(subOrgCode);
         }
 
-        [Fact]
-        public async Task DeleteOrgMutationShouldWork()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DeleteOrgMutationShouldWork(bool useLegacyIds)
         {
             // Arrange - Prepare data using separate scope
             var testOrgCode = $"deleteapi_{ObjectId.GenerateNewId()}";
@@ -224,13 +251,17 @@ namespace Geex.Tests.FeatureTests
 
             // Act & Assert - Delete using GraphQL
             var client = this.SuperAdminClient;
-            var query = """
-                mutation($ids: [String!]!) {
-                    deleteOrg(ids: $ids)
+            var query = useLegacyIds ? """
+                mutation($id: String!) {
+                    deleteOrg(ids: [$id])
+                }
+                """ : """
+                mutation($id: String!, $revision: String!) {
+                    deleteOrg(targets: [{id:$id,revision:$revision}], expectedIds: [$id])
                 }
                 """;
 
-            var (responseData, responseString) = await client.PostGqlRequest(query, new { ids = new List<string>() { orgId } });
+            var (responseData, responseString) = await client.PostGqlRequest(query, new { id = orgId, revision = await client.ReadIdentityRevision("orgs", orgId) });
 
             bool deleteResult = (bool)responseData["data"]["deleteOrg"];
             deleteResult.ShouldBeTrue();
@@ -239,8 +270,15 @@ namespace Geex.Tests.FeatureTests
         [Fact]
         public async Task FixUserOrgMutationShouldWork()
         {
-            // Arrange & Act & Assert - GraphQL mutation
-            var client = this.SuperAdminClient;
+            using var seed = RootService.CreateScope();
+            var work = seed.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            // pims 宿主放行全部：种子检查与 FixUserOrg 的 InTenant(null) 同口径，只看宿主（空租户）根组织，
+            // 避免其他测试在租户内创建的 root 组织被误判为宿主已存在而跳过种子。
+            if (!work.Query<Org>().Any(x => x.Code == Org.DefaultRootCode && string.IsNullOrEmpty(x.TenantCode)))
+                work.Attach(new Org(Org.DefaultRootCode, "Host headquarters"));
+            var user = work.Create(new CreateUserRequest { Username = "repair_" + ObjectId.GenerateNewId(), Password = "Test-1234!" });
+            await work.SaveChanges();
+            using var client = SuperAdminClient;
             var query = """
                 mutation {
                     fixUserOrg
@@ -251,6 +289,9 @@ namespace Geex.Tests.FeatureTests
 
             bool fixResult = (bool)responseData["data"]["fixUserOrg"];
             fixResult.ShouldBeTrue();
+            using var read = RootService.CreateScope();
+            read.ServiceProvider.GetRequiredService<IUnitOfWork>().Query<IUser>()
+                .Single(x => x.Id == user.Id).OrgCodes.ShouldBe([Org.DefaultRootCode]);
         }
 
         [Fact]
@@ -313,20 +354,12 @@ namespace Geex.Tests.FeatureTests
         }
 
         [Fact]
-        public async Task QueryOrgsCache_AsAnonymous_ShouldReturnEmptyWithoutAuthError()
+        public async Task QueryOrgsCache_AsAnonymous_ReturnsEmptyWithoutError()
         {
-            var (responseData, responseString) = await AnonymousClient.PostGqlRequest(
-                """
-                query orgsCache {
-                    orgsCache {
-                        id
-                    }
-                }
-                """);
-
-            responseData["errors"].ShouldBeNull(responseString);
-            responseData["data"].ShouldNotBeNull(responseString);
-            responseData["data"]["orgsCache"].AsArray().Count.ShouldBe(0);
+            using var client = AnonymousClient;
+            var (result, _) = await client.PostGqlRequest("{ orgsCache { id } }", ignoreError: true);
+            result["errors"].ShouldBeNull();
+            result["data"]!["orgsCache"]!.AsArray().ShouldBeEmpty();
         }
 
         [Fact]

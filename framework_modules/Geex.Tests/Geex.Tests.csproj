@@ -38,7 +38,7 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\Geex.Abstractions\src\Geex.Abstractions.csproj" />
-        <ProjectReference Include="..\Geex.Analyzer\src\Geex.Analyzer.csproj" />
+        <ProjectReference Include="..\Geex.Analyzer\src\Geex.Analyzer.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\Geex.Extensions.ApprovalFlows\src\Geex.Extensions.ApprovalFlows.csproj" />
         <ProjectReference Include="..\Geex.Extensions.AuditLogs\src\Geex.Extensions.AuditLogs.csproj" />
         <ProjectReference Include="..\Geex.Extensions.Authentication\src\Geex.Extensions.Authentication.csproj" />

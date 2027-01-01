@@ -1,17 +1,19 @@
-import { Injectable } from "@angular/core";
+import { inject, Injectable } from "@angular/core";
 import {
   geex,
+  GEEX_SUPER_ADMIN_USER_ID,
   type GeexMenuContribution,
   type GeexMenuContributionContext,
   type GeexMenuItem,
 } from "@geexcode/geex-angular";
-import { GEEX_DEFAULT_SUPER_ADMIN_USER_ID } from "@geexcode/geex-extensions-identity";
 
 @Injectable()
 export class MockingMenuContribution implements GeexMenuContribution {
+  private readonly superAdminId = inject(GEEX_SUPER_ADMIN_USER_ID);
+
   async resolve(user: GeexMenuContributionContext): Promise<GeexMenuItem[]> {
     const capabilities = await geex.mocking.getCapabilities();
-    if (!capabilities.enabled || !capabilities.management || user.id !== GEEX_DEFAULT_SUPER_ADMIN_USER_ID) {
+    if (!capabilities.enabled || !capabilities.management || user.id !== this.superAdminId) {
       return [];
     }
     return [

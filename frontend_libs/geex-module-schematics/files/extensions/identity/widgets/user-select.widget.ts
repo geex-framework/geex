@@ -24,8 +24,6 @@ import { ArrayService } from "@delon/util/array";
 
 import { usersCache as UsersCacheGql } from "../graphql/user.operations.gql";
 import type {
-  usersCacheResult as UsersCacheQuery,
-  usersCacheVariables as UsersCacheQueryVariables,
   UserMinimal as UserMinimalFragment,
 } from "../graphql/user.operations.gql";
 
@@ -147,8 +145,9 @@ export class UserSelectWidget extends ControlUIWidget<SFSelectWidgetSchema> impl
     this.ui.asyncData = () => {
       return this.injector
         .get(Apollo)
-        .query<UsersCacheQuery, UsersCacheQueryVariables>({
+        .query({
           query: UsersCacheGql,
+          fetchPolicy: "no-cache",
           variables: {},
         })
         .pipe(
@@ -178,9 +177,17 @@ export class UserSelectWidget extends ControlUIWidget<SFSelectWidgetSchema> impl
     }
   }
 
+  private loadSequence = 0;
+
   override reset(value: SFValue): void {
-    getData(this.schema, this.ui, value).subscribe(list => {
-      this._value = value;
+    this._value = value;
+    this.refreshOptions();
+  }
+
+  private refreshOptions(): void {
+    const sequence = ++this.loadSequence;
+    getData(this.schema, this.ui, this._value).pipe(takeUntil(this.sfItemComp!.destroy$)).subscribe(list => {
+      if (sequence !== this.loadSequence) return;
       this.data = list;
       this.checkGroup(list);
       this.detectChanges();
@@ -203,6 +210,7 @@ export class UserSelectWidget extends ControlUIWidget<SFSelectWidgetSchema> impl
   }
 
   openChange(status: boolean): void {
+    if (status && !this.ui.onSearch) this.refreshOptions();
     if (this.ui.openChange) {
       this.ui.openChange(status);
     }

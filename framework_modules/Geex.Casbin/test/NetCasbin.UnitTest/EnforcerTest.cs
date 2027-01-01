@@ -614,44 +614,50 @@ namespace NetCasbin.UnitTest
                     AsList("data2_admin", "data2", "read"), AsList("data2_admin", "data2", "write")));
         }
 
-        [Fact]
-        public void TestSavePolicy()
+        [Theory]
+        [InlineData("basic", false)]
+        [InlineData("basic", true)]
+        [InlineData("rbac", false)]
+        [InlineData("rbac", true)]
+        public async Task SavedPolicyCanBeLoadedByAnotherEnforcer(string model, bool asyncSave)
         {
-            var e = new Enforcer("examples/rbac_model.conf", "examples/rbac_policy.csv");
+            var config = $"examples/{model}_model.conf";
+            var writer = new Enforcer(config, $"examples/{model}_policy.csv");
+            writer.EnableAutoSave(false);
+            Assert.True(writer.AddPolicy("bob", "data1", "write"));
 
-            e.SavePolicy();
-        }
+            var file = Path.GetTempFileName();
+            try
+            {
+                writer.SetAdapter(new DefaultFileAdapter(file));
+                if (asyncSave)
+                    await writer.SavePolicyAsync();
+                else
+                    writer.SavePolicy();
 
-        [Fact]
-        public async Task TestSavePolicyAsync()
-        {
-            var e = new Enforcer("examples/rbac_model.conf", "examples/rbac_policy.csv");
-
-            await e.SavePolicyAsync();
-        }
-
-        [Fact]
-        public void TestSavePolicyWithoutBasicModel()
-        {
-            var e = new Enforcer("examples/basic_model.conf", "examples/basic_policy.csv");
-
-            e.SavePolicy();
-        }
-
-        [Fact]
-        public async Task TestSavePolicyWithoutBasicModelAsync()
-        {
-            var e = new Enforcer("examples/basic_model.conf", "examples/basic_policy.csv");
-
-            await e.SavePolicyAsync();
+                var reader = new Enforcer(config, file);
+                TestEnforce(reader, "bob", "data1", "write", true);
+                TestEnforce(reader, "alice", "data1", "read", true);
+                TestEnforce(reader, "alice", "data1", "write", false);
+                TestEnforce(reader, "alice", "data2", "read", model == "rbac");
+            }
+            finally
+            {
+                File.Delete(file);
+            }
         }
 
         [Fact]
         public void TestClearPolicy()
         {
             var e = new Enforcer("examples/rbac_model.conf", "examples/rbac_policy.csv");
+            TestEnforce(e, "alice", "data2", "read", true);
 
             e.ClearPolicy();
+
+            Assert.Empty(e.GetPolicy());
+            Assert.Empty(e.GetGroupingPolicy());
+            TestEnforce(e, "alice", "data2", "read", false);
         }
 
         #endregion
@@ -808,13 +814,23 @@ namespace NetCasbin.UnitTest
             TestEnforce(e, "bob", "data2", "write", true);
         }
 
-        [Fact]
-        public void TestRoleLinks()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TestRoleLinks(bool cache)
         {
             var e = new Enforcer("examples/rbac_model.conf");
+            e.EnableCache(cache);
             e.EnableAutoBuildRoleLinks(false);
+            e.SetAdapter(new DefaultFileAdapter("examples/rbac_policy.csv"));
+            e.LoadPolicy();
+            TestEnforce(e, "alice", "data1", "read", true);
+            TestEnforce(e, "alice", "data2", "read", false);
+
             e.BuildRoleLinks();
-            e.Enforce("user501", "data9", "read");
+
+            TestEnforce(e, "alice", "data2", "read", true);
+            TestEnforce(e, "bob", "data2", "read", false);
         }
 
         [Fact]

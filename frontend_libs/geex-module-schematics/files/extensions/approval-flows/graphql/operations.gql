@@ -21,7 +21,7 @@ fragment ApprovalFlowNodeDetail on ApprovalFlowNode {
   approvalTime
   canEditForm
   canOperate
-  canReply
+  pendingConsultationId
   auditUser { id username nickname }
   formFields { key name type required options }
   formValues { key values }
@@ -51,6 +51,7 @@ fragment ApprovalFlowNodeDetail on ApprovalFlowNode {
 
 fragment ApprovalFlowBrief on ApprovalFlow {
   id
+  revision
   name
   description
   status
@@ -66,6 +67,7 @@ fragment ApprovalFlowBrief on ApprovalFlow {
   nodes {
     id
     index
+    isEffective
     nodeStatus {
       ...ApprovalFlowNodeStatusBrief
     }
@@ -74,6 +76,7 @@ fragment ApprovalFlowBrief on ApprovalFlow {
 
 fragment ApprovalFlowDetail on ApprovalFlow {
   ...ApprovalFlowBrief
+  rejectTargetNodeIds
   templateId
   templateName
   associatedEntityType
@@ -94,6 +97,7 @@ fragment ApprovalFlowDetail on ApprovalFlow {
 
 fragment ApprovalFlowTemplateDetail on ApprovalFlowTemplate {
   id
+  revision
   name
   description
   orgCode
@@ -140,15 +144,15 @@ query approvalFlowTemplateById($id: String!) {
 }
 
 mutation createApprovalFlowTemplate($request: CreateApprovalFlowTemplateRequest!) {
-  createApprovalFlowTemplate(request: $request) { id }
+  createApprovalFlowTemplate(request: $request) { ...ApprovalFlowTemplateDetail }
 }
 
 mutation editApprovalFlowTemplate($request: EditApprovalFlowTemplateRequest!) {
-  editApprovalFlowTemplate(request: $request) { id }
+  editApprovalFlowTemplate(request: $request) { ...ApprovalFlowTemplateDetail }
 }
 
-mutation deleteApprovalFlowTemplate($ids: [String!]!) {
-  deleteApprovalFlowTemplate(ids: $ids)
+mutation deleteApprovalFlowTemplate($targets: [RevisionTargetInput!]!) {
+  deleteApprovalFlowTemplate(targets: $targets)
 }
 
 query approvalFlowById($id: String!) {
@@ -157,16 +161,16 @@ query approvalFlowById($id: String!) {
   }
 }
 
-mutation approveApprovalFlowNode($nodeId: String!, $message: String!) {
-  approveApprovalFlowNode(nodeId: $nodeId, message: $message) { id name index }
+mutation approveApprovalFlowNode($request: ApproveApprovalFlowNodeRequest!) {
+  approveApprovalFlowNode(request: $request) { id }
 }
 
-mutation rejectApprovalFlowNode($nodeId: String!, $message: String!, $targetNodeId: String!) {
-  rejectApprovalFlowNode(nodeId: $nodeId, message: $message, targetNodeId: $targetNodeId) { id name index }
+mutation rejectApprovalFlowNode($nodeId: String!, $message: String!, $targetNodeId: String!, $revision: String!) {
+  rejectApprovalFlowNode(nodeId: $nodeId, message: $message, targetNodeId: $targetNodeId, revision: $revision) { id name index }
 }
 
-mutation closeApprovalFlow($nodeId: String!) {
-  closeApprovalFlow(nodeId: $nodeId)
+mutation closeApprovalFlow($nodeId: String!, $revision: String!) {
+  closeApprovalFlow(nodeId: $nodeId, revision: $revision)
 }
 
 mutation editApprovalFlow($request: EditApprovalFlowRequest!) {
@@ -177,8 +181,17 @@ query approvalFlowTags {
   approvalFlowTags
 }
 
-mutation saveApprovalFlowTags($tags: [String!]!) {
-  saveApprovalFlowTags(tags: $tags)
+query approvalTagSettings {
+  settings(request: { settingDefinitions: [ApprovalFlowsTags] }) {
+    items {
+      value
+      writeTarget { revision }
+    }
+  }
+}
+
+mutation saveApprovalFlowTags($tags: [String!]!, $revision: String!) {
+  saveApprovalFlowTags(tags: $tags, revision: $revision)
 }
 
 mutation createApprovalFlow($request: CreateApprovalFlowRequest!) {
@@ -189,28 +202,31 @@ query approvalFlowByEntity($entityType: ApprovalFlowAssociatedEntityType!, $enti
   approvalFlowByEntity(entityType: $entityType, entityId: $entityId) { id name status activeIndex }
 }
 
-mutation saveApprovalFlowForm($id: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowForm(id: $id, values: $values) { id }
+mutation saveApprovalFlowForm($id: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowForm(id: $id, revision: $revision, values: $values) { id }
 }
 
-mutation saveApprovalFlowNodeForm($nodeId: String!, $values: [ApprovalFormValueInput!]!) {
-  saveApprovalFlowNodeForm(nodeId: $nodeId, values: $values) { id }
+mutation saveApprovalFlowNodeForm($nodeId: String!, $revision: String!, $values: [ApprovalFormValueInput!]!) {
+  saveApprovalFlowNodeForm(nodeId: $nodeId, revision: $revision, values: $values) { id }
 }
 
-mutation consultApprovalFlowNodeUsers($nodeId: String!, $userIds: [String!]!, $message: String!) {
-  consultApprovalFlowNodeUsers(nodeId: $nodeId, userIds: $userIds, message: $message) { id }
+mutation consultApprovalFlowNodeUsers($nodeId: String!, $revision: String!, $userIds: [String!]!, $message: String!) {
+  consultApprovalFlowNodeUsers(nodeId: $nodeId, revision: $revision, userIds: $userIds, message: $message) { id }
 }
 
-mutation replyApprovalFlowNode($nodeId: String!, $message: String!) {
-  replyApprovalFlowNode(nodeId: $nodeId, message: $message) { id }
+mutation replyApprovalFlowNode($nodeId: String!, $consultationId: String!, $message: String!) {
+  replyApprovalFlowNode(nodeId: $nodeId, consultationId: $consultationId, message: $message) { id }
 }
 
-mutation transferApprovalFlowNode($nodeId: String!, $userId: String!) {
-  transferApprovalFlowNode(nodeId: $nodeId, userId: $userId) { id }
+mutation transferApprovalFlowNode($nodeId: String!, $userId: String!, $revision: String!) {
+  transferApprovalFlowNode(nodeId: $nodeId, userId: $userId, revision: $revision) { id }
 }
 
-mutation carbonCopyApprovalFlowNode($nodeId: String!, $userId: String!) {
-  carbonCopyApprovalFlowNode(nodeId: $nodeId, userId: $userId) { id }
+mutation carbonCopyApprovalFlowNode($nodeId: String!, $userIds: [String!]!, $revision: String!) {
+  carbonCopyApprovalFlowNode(nodeId: $nodeId, userIds: $userIds, revision: $revision) {
+    id
+    carbonCopyUserIds
+  }
 }
 
 mutation markApprovalFlowNodeViewed($nodeId: String!) {

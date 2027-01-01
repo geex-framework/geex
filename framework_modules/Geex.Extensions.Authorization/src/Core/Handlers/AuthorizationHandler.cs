@@ -2,86 +2,37 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-
-using Geex.Extensions.Authorization.Core.Casbin;
-using Geex.Extensions.Authorization.Events;
 using Geex.Extensions.Authorization.Gql.Types;
 using Geex.Extensions.Authorization.Requests;
-using Geex.Extensions.Authentication;
-
 using MediatX;
 
-namespace Geex.Extensions.Authorization.Core.Handlers
+namespace Geex.Extensions.Authorization.Core.Handlers;
+
+public class AuthorizationHandler(IRbacEnforcer enforcer)
+    : IRequestHandler<CheckSubjectPermissionRequest, bool>,
+      IRequestHandler<AuthorizeRequest>,
+      IRequestHandler<GetSubjectPermissionsRequest, IEnumerable<string>>
 {
-    public class AuthorizationHandler : IRequestHandler<UserRoleChangeRequest>,
-        IRequestHandler<CheckSubjectPermissionRequest, bool>,
-        IRequestHandler<GetSubjectPermissionsRequest, IEnumerable<string>>,
-        IRequestHandler<AuthorizeRequest>
+    public Task<bool> Handle(CheckSubjectPermissionRequest request, CancellationToken cancellationToken)
+        => enforcer.EnforceAsync(request.Subject, request.Permission);
+
+    /// <summary>pims 旧契约：查询目标权限全集（超管返回全部动态权限，其余按隐式权限计算）。</summary>
+    public Task<IEnumerable<string>> Handle(GetSubjectPermissionsRequest request, CancellationToken cancellationToken)
     {
-        private IUnitOfWork _uow;
+        if (request.Subject == GeexConstants.SuperAdminId)
+            return Task.FromResult<IEnumerable<string>>(AppPermission.DynamicValues.Select(x => x.Value).ToList());
+        return Task.FromResult<IEnumerable<string>>(enforcer.GetImplicitPermissionsForUser(request.Subject));
+    }
 
-        private readonly TransactionalRoleAssignments _roleAssignments;
-        public AuthorizationHandler(IRbacEnforcer enforcer, IUnitOfWork uow, TransactionalRoleAssignments roleAssignments)
+    public async Task Handle(AuthorizeRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.PermissionRevision))
         {
-            _enforcer = enforcer;
-            _uow = uow;
-            _roleAssignments = roleAssignments;
+            // pims 旧调用未传 PermissionRevision：按旧直写契约全量写入且不受租户权限目录上限拦截。
+            await enforcer.SetPermissionsAsync(request.Target, request.AllowedPermissions.Select(p => p.Value));
+            return;
         }
-
-        private IRbacEnforcer _enforcer { get; init; }
-        public Task<bool> Handle(CheckSubjectPermissionRequest request, CancellationToken cancellationToken)
-            => _enforcer.EnforceAsync(request.Subject, request.Permission);
-        public async Task Handle(UserRoleChangeRequest notification, CancellationToken cancellationToken)
-        {
-            _roleAssignments.Set(notification.UserId, notification.RoleIds);
-            var user = _uow.Query<IAuthUser>().GetById(notification.UserId);
-            if (user != null)
-            {
-                await user.InvalidateSessionsCacheAsync(cancellationToken);
-            }
-        }
-
-        /// <summary>Handles a request</summary>
-        /// <param name="request">The request</param>
-        /// <param name="cancellationToken">Cancellation token</param>
-        /// <returns>Response from the request</returns>
-        public async Task<IEnumerable<string>> Handle(GetSubjectPermissionsRequest request, CancellationToken cancellationToken)
-        {
-            if (request.Subject == GeexConstants.SuperAdminId)
-            {
-                return AppPermission.DynamicValues.Select(x => x.Value);
-            }
-            return _enforcer.GetImplicitPermissionsForUser(request.Subject);
-        }
-
-        public async Task Handle(AuthorizeRequest request, CancellationToken cancellationToken)
-        {
-            if (string.IsNullOrEmpty(request.Target))
-            {
-                throw new BusinessException(GeexExceptionType.ValidationFailed, message: "AuthorizeRequest.Target cannot be null or empty.");
-            }
-            var permissions = request.AllowedPermissions.Select(x => x.Value);
-            await _enforcer.SetPermissionsAsync(request.Target, permissions);
-            await _uow.Notify(new PermissionChangedEvent(request.Target, permissions.ToArray()), cancellationToken);
-            if (request.AuthorizeTargetType == AuthorizeTargetType.User)
-            {
-                var user = _uow.Query<IAuthUser>().GetById(request.Target);
-                if (user != null)
-                {
-                    await user.InvalidateSessionsCacheAsync(cancellationToken);
-                }
-            }
-            else if (request.AuthorizeTargetType == AuthorizeTargetType.Role)
-            {
-                foreach (var userId in _enforcer.GetUsersForRole(request.Target))
-                {
-                    var user = _uow.Query<IAuthUser>().GetById(userId);
-                    if (user != null)
-                    {
-                        await user.InvalidateSessionsCacheAsync(cancellationToken);
-                    }
-                }
-            }
-        }
+        enforcer.SetPermissions(request);
     }
 }

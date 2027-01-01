@@ -120,7 +120,7 @@
 
 // 背景
 .auth-background {
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
   width: 100%;
@@ -323,6 +323,37 @@
           border-color: $primary !important;
           box-shadow: 0 0 0 2px rgba($primary, 0.1) !important;
         }
+      }
+    }
+  }
+}
+
+// ============== 验证码行 (登录图形码 / 注册短信码共用) ==============
+.captcha-row {
+  @include flex-between;
+  flex-wrap: wrap;
+  gap: $spacing-md;
+  align-items: stretch;
+
+  .captcha-input {
+    flex: 1 1 116px;
+    min-width: 0;
+  }
+
+  .captcha-button.ant-btn {
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    width: 140px;
+
+    &:has(img) {
+      padding: 0;
+      overflow: hidden;
+
+      img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
     }
   }
@@ -558,9 +589,68 @@
 }
 
 // ============== 响应式设计 ==============
+@media (min-width: 769px) and (max-height: 900px) {
+  .auth-container {
+    .brand-header {
+      margin-bottom: $spacing-md;
+
+      .logo-desktop {
+        .brand-logo {
+          width: 48px;
+          height: 48px;
+          margin-bottom: $spacing-sm;
+        }
+
+        .brand-title {
+          font-size: 26px;
+        }
+
+        .brand-subtitle {
+          margin: $spacing-xs 0 0;
+        }
+      }
+    }
+
+    .auth-card .card-content {
+      padding: $spacing-xl;
+    }
+
+    .auth-form {
+      .form-title, .form-group, .tenant-info, .form-options {
+        margin-bottom: $spacing-md;
+      }
+
+      .form-group--submit {
+        margin-bottom: 0;
+      }
+
+      .form-footer {
+        margin-top: $spacing-md;
+        padding-top: $spacing-md;
+      }
+    }
+
+    .footer-hint {
+      margin-top: $spacing-lg;
+    }
+  }
+}
+
+@media (min-width: 769px) and (max-height: 760px) {
+  .auth-container {
+    .brand-header .logo-desktop .brand-logo {
+      display: none;
+    }
+
+    .auth-form .form-group .input-label {
+      margin-bottom: $spacing-xs;
+    }
+  }
+}
+
 @media (max-width: 768px) {
   .auth-container {
-    padding: $spacing-lg;
+    padding: $spacing-lg 0;
   }
   
   .auth-card .card-content {
@@ -640,5 +730,53 @@
 
   .floating-particles .particle {
     animation-duration: 4s;
+  }
+}
+
+app-tenant-selection {
+  display: block;
+
+  [role="alert"] {
+    overflow-wrap: anywhere;
+  }
+}
+
+.auth-form app-tenant-selection,
+.auth-card app-tenant-selection:has(+ .auth-form) {
+  margin-bottom: $spacing-lg;
+}
+
+app-tenant-selection .tenant-info {
+  @include flex-between;
+  padding: 10px;
+  background: $gradient-tenant;
+  border-radius: $radius-md;
+  border: 1px solid rgba($primary, 0.1);
+
+  .tenant-label {
+    font-size: 14px;
+    color: $text-secondary;
+    margin-right: $spacing-sm;
+  }
+
+  .tenant-code {
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    font-weight: 600;
+    color: $primary;
+  }
+
+  .tenant-switch {
+    background: transparent;
+    color: $primary;
+    padding: 6px $spacing-md;
+    border: none;
+    cursor: pointer;
+    border-radius: $radius-sm;
+
+    &:hover {
+      background: rgba($primary, 0.1);
+      transform: scale(1.05);
+    }
   }
 }

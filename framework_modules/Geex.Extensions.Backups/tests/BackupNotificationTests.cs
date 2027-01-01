@@ -29,17 +29,19 @@ public class BackupNotificationTests(BackupFixture fixture)
         var finished = new DateTimeOffset(2026, 9, 22, 14, 15, 16, TimeSpan.Zero);
         var backup = BsonSerializer.Deserialize<Backup>(new BsonDocument {
             { "_id", ObjectId.Parse(id) }, { "Source", "Manual" }, { "Status", status.ToString() },
-            { "RequestedByUserId", userId }, { "ResultMessageId", messageId },
+            { "RequestedByUserId", userId }, { "RequestedByTenantCode", "origin" }, { "ResultMessageId", messageId },
             { "DatabaseName", fixture.DatabaseName + id }, { "FinishedAt", new BsonDateTime(finished.UtcDateTime) }
         });
         await DB.Collection<Backup>().InsertOneAsync(backup);
         await Backup.SaveResultMessageAsync(fixture.Services, id);
         var message = await DB.Collection<Message>().Find(x => x.Id == messageId).SingleAsync();
+        Assert.Equal("origin", message.TenantCode);
         Assert.Equal(finished, message.CreatedOn);
         Assert.Equal(finished, message.ModifiedOn);
         Assert.Equal(status.ToString(), message.Meta!["status"]!.GetValue<string>());
         Assert.Equal("backups.view", message.Meta["actions"]![0]!["key"]!.GetValue<string>());
         var delivery = await DB.Collection<MessageDistribution>().Find(x => x.MessageId == messageId).SingleAsync();
+        Assert.Equal(message.TenantCode, delivery.TenantCode);
         Assert.Equal(userId, delivery.ToUserId);
         Assert.Equal(finished, delivery.CreatedOn);
         await DB.Collection<MessageDistribution>().UpdateOneAsync(x => x.Id == delivery.Id,
@@ -82,20 +84,28 @@ public class BackupNotificationTests(BackupFixture fixture)
         await DB.Collection<Backup>().DeleteOneAsync(x => x.Id == id);
     }
 
-    [Fact]
-    public async Task ManualAcceptancePersistsRequesterBeforeReturning()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("tenant")]
+    public async Task ManualAcceptancePersistsRequesterBeforeReturning(string? tenant)
     {
         var execution = new BackupsExecution(fixture.Services);
         var user = ObjectId.GenerateNewId().ToString();
-        var id = await execution.TryStartManualWithIdAsync(user);
+        var id = await execution.TryStartManualWithIdAsync(user, requestedByTenantCode: tenant);
         Assert.NotNull(id);
         var accepted = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
         Assert.Equal(user, accepted.RequestedByUserId);
+        Assert.Equal(tenant, accepted.RequestedByTenantCode);
         Assert.NotNull(accepted.ResultMessageId);
         await execution.StopAsync(CancellationToken.None);
         var finished = await DB.Collection<Backup>().Find(x => x.Id == id).SingleAsync();
         Assert.NotEqual(BackupStatus.Running, finished.Status);
         Assert.True(finished.ResultNotificationSaved);
+        var message = await DB.Collection<Message>().Find(x => x.Id == accepted.ResultMessageId).SingleAsync();
+        var delivery = await DB.Collection<MessageDistribution>().Find(x => x.Id == accepted.ResultMessageId).SingleAsync();
+        Assert.Equal(tenant, message.TenantCode);
+        Assert.Equal(tenant ?? string.Empty, delivery.TenantCode);
     }
     [Fact]
     public async Task BrokenNotificationsNeverChangeBackupResultOrDeleteArchive()

@@ -1,16 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Geex.Extensions.Authentication;
 using Geex.Extensions.BlobStorage.Core.Entities;
 using Geex.Extensions.BlobStorage.Requests;
+using Geex.Gql;
 using Geex.Gql.Types;
-using Geex.Requests;
 using MongoDB.Driver;
 
 namespace Geex.Extensions.BlobStorage.Gql
 {
+    // 不实现 IHasDeleteMutation<BlobObject>：V11 GeexTypeInterceptor.ProcessDeleteMutations 会劫持
+    // deleteBlobObject 字段（清空参数并覆盖 Resolver 为 ids 直删），本类保留 pims 的
+    // deleteBlobObject(request) 契约，经 MediatR 管道执行宿主应用的引用扫描围栏。
     public sealed class BlobObjectMutation : MutationExtension<BlobObjectMutation>
     {
         private readonly IUnitOfWork _uow;
@@ -27,7 +31,8 @@ namespace Geex.Extensions.BlobStorage.Gql
         /// </summary>
         /// <param name="request"></param>
         /// <returns></returns>
-        public async Task<IBlobObject> CreateBlobObject(CreateBlobObjectRequest request) => await _uow.Request(request);
+        public Task<IBlobObject> CreateBlobObject(CreateBlobObjectRequest request, CancellationToken cancellationToken)
+            => _uow.Request(request, cancellationToken);
 
         /// <summary>
         /// 删除BlobObject
@@ -69,6 +74,7 @@ namespace Geex.Extensions.BlobStorage.Gql
 
         /// <summary>
         /// 彻底删除回收站中的文件（物理删除并清理存储）；置 CheckReferences 由宿主应用引用扫描围栏兜底拦截仍被引用的文件。
+        /// 实际存储清理由 BlobObjectHandler 逐实体调用 V11 BlobObject.DeleteAsync 完成（按各自 StorageType 清理，无需在此指定存储类型）。
         /// </summary>
         public async Task<bool> PurgeRecycledBlobObjects(List<string> ids)
         {
@@ -79,7 +85,6 @@ namespace Geex.Extensions.BlobStorage.Gql
                 await _uow.Request(new DeleteBlobObjectRequest
                 {
                     Ids = recycled.Select(x => x.Id).ToList(),
-                    StorageType = BlobStorageType.Db,
                     CheckReferences = true,
                 });
             }

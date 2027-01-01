@@ -1,6 +1,7 @@
 export default {
   title: "文件存储",
   upload: "上传文件",
+  chooseFile: "选择文件",
   fileName: "文件名",
   fileSize: "文件大小",
   mimeType: "MIME 类型",

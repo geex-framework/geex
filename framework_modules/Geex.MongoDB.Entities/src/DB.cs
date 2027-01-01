@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -27,21 +27,44 @@ namespace MongoDB.Entities
         public static readonly ConcurrentDictionary<Type, BsonClassMap> InheritanceCache = new ConcurrentDictionary<Type, BsonClassMap>();
         public static readonly ConcurrentDictionary<Type, BsonClassMap> InterfaceCache = new ConcurrentDictionary<Type, BsonClassMap>();
         public static readonly ConcurrentDictionary<Type, ConcurrentDictionary<string, Type>> InheritanceTreeCache = new ConcurrentDictionary<Type, ConcurrentDictionary<string, Type>>();
+        private static readonly object SerializerRegistrationSync = new();
+
+        static void RegisterOrReplaceSerializer(MongoDB.Bson.Serialization.IBsonSerializer serializer)
+        {
+            lock (SerializerRegistrationSync)
+            {
+                var registry = BsonSerializer.SerializerRegistry;
+                var field = registry.GetType().GetField("_cache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (field?.GetValue(registry) is ConcurrentDictionary<Type, MongoDB.Bson.Serialization.IBsonSerializer> cache)
+                {
+                    cache[serializer.ValueType] = serializer;
+                    return;
+                }
+                foreach (var f in registry.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic))
+                {
+                    if (f.GetValue(registry) is ConcurrentDictionary<Type, MongoDB.Bson.Serialization.IBsonSerializer> fallback)
+                    {
+                        fallback[serializer.ValueType] = serializer;
+                        return;
+                    }
+                }
+                throw new InvalidOperationException($"Cannot replace BSON serializer for {serializer.ValueType.FullName}: serializer cache field not found.");
+            }
+        }
+
         static DB()
         {
-
-            BsonSerializer.RegisterSerializer(typeof(string), new ObjectIdCompatibleStringSerializer());
-            BsonSerializer.RegisterSerializer(typeof(ObjectId), new StringCompatibleObjectIdSerializer());
-            //BsonSerializer.RegisterSerializer(typeof(object), new AnonymousObjectBsonSerializer());
-            BsonSerializer.RegisterSerializer(new JsonNodeSerializer());
-            BsonSerializer.RegisterSerializer(new JsonValueSerializer());
-            BsonSerializer.RegisterSerializer(new DateSerializer());
-            BsonSerializer.RegisterSerializer(new StringValuesSerializer());
-            BsonSerializer.RegisterSerializer(new FuzzyStringSerializer());
-            BsonSerializer.RegisterSerializer(typeof(decimal), new DecimalSerializer(BsonType.Decimal128));
-            BsonSerializer.RegisterSerializer(typeof(decimal?), new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
-            BsonSerializer.RegisterSerializer(new DateTimeOffsetSupportingBsonDateTimeSerializer());
-            BsonSerializer.RegisterSerializer(new LocalDateTimeSerializer());
+            RegisterOrReplaceSerializer(new ObjectIdCompatibleStringSerializer());
+            RegisterOrReplaceSerializer(new StringCompatibleObjectIdSerializer());
+            RegisterOrReplaceSerializer(new JsonNodeSerializer());
+            RegisterOrReplaceSerializer(new JsonValueSerializer());
+            RegisterOrReplaceSerializer(new DateSerializer());
+            RegisterOrReplaceSerializer(new StringValuesSerializer());
+            RegisterOrReplaceSerializer(new FuzzyStringSerializer());
+            RegisterOrReplaceSerializer(new DecimalSerializer(BsonType.Decimal128));
+            RegisterOrReplaceSerializer(new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
+            RegisterOrReplaceSerializer(new DateTimeOffsetSupportingBsonDateTimeSerializer());
+            RegisterOrReplaceSerializer(new LocalDateTimeSerializer());
             ConventionRegistry.Register(
                 "DefaultConventions",
                 new ConventionPack
@@ -494,7 +517,6 @@ namespace MongoDB.Entities
             {
                 var classMap = new BsonClassMap(typeof(T));
                 classMap.AutoMap();
-                classMap.SetDiscriminatorIsRequired(DB.InheritanceCache.ContainsKey(typeof(T)));
                 return classMap.AllMemberMaps.ToArray();
             }
         }
@@ -521,10 +543,11 @@ namespace MongoDB.Entities
         /// <inheritdoc />
         public void Apply(BsonClassMap classMap)
         {
+            if (!typeof(IEntityBase).IsAssignableFrom(classMap.ClassType)) return;
+
             classMap.MapInheritance();
-            classMap.SetDiscriminatorIsRequired(
-                typeof(IEntityBase).IsAssignableFrom(classMap.ClassType)
-                && DB.InheritanceCache.ContainsKey(classMap.ClassType));
+            // The driver freezes the root map before GetRootBsonClassMap populates the inheritance cache.
+            classMap.SetDiscriminatorIsRequired(true);
         }
     }
 

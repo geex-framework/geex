@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
-using MongoDB.Bson;
+using System.Security.Cryptography;
 using SixLabors.Fonts;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing.Processing;
@@ -31,7 +31,7 @@ public class ImageCaptcha : Captcha
     private static readonly Lazy<FontFamily> EmbeddedFontFamily = new(LoadEmbeddedFontFamily);
 
     public ImageCaptcha()
-        : base(GenerateImageCode(DefaultLength), ObjectId.GenerateNewId().ToString())
+        : base(RandomNumberGenerator.GetString(UnambiguousCharset, DefaultLength))
     {
         CaptchaType = CaptchaType.NumberAndLetter;
     }
@@ -39,17 +39,6 @@ public class ImageCaptcha : Captcha
     [Newtonsoft.Json.JsonIgnore]
     [System.Text.Json.Serialization.JsonIgnore]
     public MemoryStream Bitmap => CreateCaptchaBitmap(Code);
-
-    private static string GenerateImageCode(int length)
-    {
-        var chars = new char[length];
-        for (var i = 0; i < length; i++)
-        {
-            chars[i] = UnambiguousCharset[Random.Shared.Next(UnambiguousCharset.Length)];
-        }
-
-        return new string(chars);
-    }
 
     /// <summary>HSV -> RGB. h in [0,360), s/v in [0,1].</summary>
     private static Color ColorFromHsv(double h, double s, double v)
