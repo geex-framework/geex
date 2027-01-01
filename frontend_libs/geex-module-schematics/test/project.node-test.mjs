@@ -315,6 +315,31 @@ test("route singleton migration detects route data only and never deletes TypeSc
   }
 });
 
+test("tab icon migration reports retired route icons while preserving custom page files", t => {
+  const { put, file, check, generated } = migrationFixture(t);
+  put(generated, "current");
+  const route = "src/app/orders.routes.ts";
+  const source = [
+    'const defaults = { pageIcon: false };',
+    'export const routes = [{path: "edit", component: Edit, data: {...defaults}}];',
+  ].join("\n");
+  put(route, source);
+  const settings = "src/app/settings.routes.ts";
+  const edit = 'const edit = { component: Edit, data: { pageIcon: "edit" } };';
+  put(settings, edit + '\nexport const routes = [{ path: "edit/:name", ...edit }];');
+  put("src/app/override.routes.ts", edit + '\nexport const routes = [{ path: "edit", ...edit, data: { suffixIcon: "star" } }];');
+  put("src/app/chart.ts", 'const data = { pageIcon: "edit" };');
+  put("src/app/profile.routes.ts", 'export const routes = [{ path: "me", data: { prefixIcon: "user", suffixIcon: false } }];');
+  const result = check("--write", "--remove-obsolete");
+  const warnings = result.checks.filter(x => x.id === "migration.obsolete");
+  assert.equal(result.code, 1);
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings.some(x => x.message.includes(route)));
+  assert.ok(warnings.some(x => x.message.includes(settings)));
+  assert.ok(warnings.every(x => /pageIcon.*prefixIcon.*suffixIcon/.test(x.message)));
+  assert.equal(fs.readFileSync(file(route), "utf8"), source);
+});
+
 test("Elasticsearch migration advises on implicit registration without changing configuration or blocking check", t => {
   const { put, file, check, generated } = migrationFixture(t);
   put(generated, "current");

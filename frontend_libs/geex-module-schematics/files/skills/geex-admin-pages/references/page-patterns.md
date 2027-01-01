@@ -145,4 +145,4 @@ readonly buttons = { submit: "保存", reset: undefined };
 </detail-page-layout>
 ```
 
-`viewedIndex` 表示用户查看的步骤, `step.status` 来自订单实际进度. `openStage` 只切换视图. 当详情同时展示明细和历史时, 在 `#headerTab` 中使用 `<nz-tabs nzSize="small">` 切换, 保留订单与视图参数. 需要区分同一订单的详情和编辑时, 核实 `reuse-tab[geexTabs]` / `titleRender` 和路由 `data.pageIcon` 的支持情况. 复核长标题省略后的悬停全名. 开发模式支持区域提示时按住 Alt 悬停, 单元格保留业务提示. [NG-ZORRO Steps](https://ng.ant.design/components/steps/en)
+`viewedIndex` 表示用户查看的步骤, `step.status` 来自订单实际进度. `openStage` 只切换视图. 当详情同时展示明细和历史时, 在 `#headerTab` 中使用 `<nz-tabs nzSize="small">` 切换, 保留订单与视图参数. 当同一订单的详情和编辑可并列打开时, 核对宿主的 `titleRender` 是否绑定 `tabs.prefixIcon(item)` 和 `tabs.suffixIcon(item)`. 标准布局按页面类型提供后缀, 新建表单传入 `[recordName]="null"`. 仅在有特殊图标需求时使用路由 `data.prefixIcon` 或 `data.suffixIcon` 覆盖对应端. 复核长标题省略后的悬停全名. 开发模式支持区域提示时按住 Alt 悬停, 单元格保留业务提示. [NG-ZORRO Steps](https://ng.ant.design/components/steps/en)
