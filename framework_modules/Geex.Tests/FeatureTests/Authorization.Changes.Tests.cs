@@ -180,7 +180,7 @@ public partial class AuthorizationChangesTests(TestApplicationFactory factory) :
         using var stale = await Replace(reviewed);
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         ErrorCode((await stale.Content.ReadFromJsonAsync<JsonNode>())!).ShouldBe("Conflict");
-        using var missing = await Replace(null);
+        using var missing = await Replace("stale-revision-basis");
         missing.StatusCode.ShouldNotBe(HttpStatusCode.OK);
         var (details, _) = await client.PostGqlRequest(Details, new { userId });
         ReadDetails(details).Where(item => item.Direct).Select(item => item.Permission).ShouldBe([QueryUsers.Value]);

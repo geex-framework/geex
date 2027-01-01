@@ -30,18 +30,18 @@ namespace MongoDB.Entities
         static DB()
         {
 
-            BsonSerializer.RegisterSerializer(typeof(string), new ObjectIdCompatibleStringSerializer());
-            BsonSerializer.RegisterSerializer(typeof(ObjectId), new StringCompatibleObjectIdSerializer());
-            //BsonSerializer.RegisterSerializer(typeof(object), new AnonymousObjectBsonSerializer());
-            BsonSerializer.RegisterSerializer(new JsonNodeSerializer());
-            BsonSerializer.RegisterSerializer(new JsonValueSerializer());
-            BsonSerializer.RegisterSerializer(new DateSerializer());
-            BsonSerializer.RegisterSerializer(new StringValuesSerializer());
-            BsonSerializer.RegisterSerializer(new FuzzyStringSerializer());
-            BsonSerializer.RegisterSerializer(typeof(decimal), new DecimalSerializer(BsonType.Decimal128));
-            BsonSerializer.RegisterSerializer(typeof(decimal?), new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
-            BsonSerializer.RegisterSerializer(new DateTimeOffsetSupportingBsonDateTimeSerializer());
-            BsonSerializer.RegisterSerializer(new LocalDateTimeSerializer());
+            BsonSerializer.TryRegisterSerializer(typeof(string), new ObjectIdCompatibleStringSerializer());
+            BsonSerializer.TryRegisterSerializer(typeof(ObjectId), new StringCompatibleObjectIdSerializer());
+            //BsonSerializer.TryRegisterSerializer(typeof(object), new AnonymousObjectBsonSerializer());
+            BsonSerializer.TryRegisterSerializer(new JsonNodeSerializer());
+            BsonSerializer.TryRegisterSerializer(new JsonValueSerializer());
+            BsonSerializer.TryRegisterSerializer(new DateSerializer());
+            BsonSerializer.TryRegisterSerializer(new StringValuesSerializer());
+            BsonSerializer.TryRegisterSerializer(new FuzzyStringSerializer());
+            BsonSerializer.TryRegisterSerializer(typeof(decimal), new DecimalSerializer(BsonType.Decimal128));
+            BsonSerializer.TryRegisterSerializer(typeof(decimal?), new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
+            BsonSerializer.TryRegisterSerializer(new DateTimeOffsetSupportingBsonDateTimeSerializer());
+            BsonSerializer.TryRegisterSerializer(new LocalDateTimeSerializer());
             ConventionRegistry.Register(
                 "DefaultConventions",
                 new ConventionPack
