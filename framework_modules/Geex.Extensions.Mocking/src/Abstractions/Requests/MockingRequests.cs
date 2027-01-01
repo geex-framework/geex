@@ -3,7 +3,7 @@ using MediatX;
 
 namespace Geex.Extensions.Mocking.Requests;
 
-public sealed record CreateMockRuleRequest
+public sealed record CreateMockRuleRequest : IRequest<MockRule>
 {
     public string Name { get; set; } = string.Empty;
     public MockTargetEnum Target { get; set; } = MockTargetEnum.WechatApiClient;
@@ -18,7 +18,7 @@ public sealed record CreateMockRuleRequest
 public sealed record EditMockRuleRequest
 {
     public required string Id { get; init; }
-    public required string Revision { get; init; }
+    public string? Revision { get; init; }
     public string Name { get; set; } = string.Empty;
     public MockTargetEnum Target { get; set; } = MockTargetEnum.WechatApiClient;
     public string Operation { get; set; } = string.Empty;
@@ -32,7 +32,7 @@ public sealed record EditMockRuleRequest
 public sealed record SetMockRuleEnabledRequest
 {
     public required string Id { get; init; }
-    public required string Revision { get; init; }
+    public string? Revision { get; init; }
     public bool Enabled { get; set; }
 }
 
@@ -48,7 +48,7 @@ public sealed record CreateMockWechatProfileRequest
 public sealed record EditMockWechatProfileRequest
 {
     public required string Id { get; init; }
-    public required string Revision { get; init; }
+    public string? Revision { get; init; }
     public string OpenId { get; set; } = string.Empty;
     public string Nickname { get; set; } = string.Empty;
     public string? UnionId { get; set; }

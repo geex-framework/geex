@@ -27,7 +27,7 @@ namespace Geex.Extensions.Identity
         IQueryable<IRole> Roles { get; }
         List<string> RoleNames { get; }
         Task AssignRoles(params IEnumerable<string> roles);
-        void AssignOrgs(params IEnumerable<string> orgs);
+        Task AssignOrgs(params IEnumerable<string> orgs);
         Task EditAsync(EditUserRequest request, CancellationToken cancellationToken = default);
         UserLogin UpsertLogin(
             LoginProviderEnum provider,

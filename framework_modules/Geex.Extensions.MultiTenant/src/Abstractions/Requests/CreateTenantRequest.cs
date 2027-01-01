@@ -12,7 +12,7 @@ namespace Geex.Extensions.Requests.MultiTenant
         public required string Password { get; init; }
     }
 
-    public sealed record CreateTenantRequest
+    public sealed record CreateTenantRequest : IRequest<ITenant>
     {
         public string Code { get; set; }
         public string Name { get; set; }

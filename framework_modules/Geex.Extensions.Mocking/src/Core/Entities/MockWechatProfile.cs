@@ -34,7 +34,7 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>, IRevisioned
 
     public void Update(EditMockWechatProfileRequest request)
     {
-        this.RequireRevision(request.Id, request.Revision);
+        this.RequireRevision(request.Id, request.Revision ?? this.Revision ?? "");
         OpenId = request.OpenId;
         Nickname = request.Nickname;
         UnionId = request.UnionId;
@@ -49,7 +49,7 @@ public partial class MockWechatProfile : Entity<MockWechatProfile>, IRevisioned
 
     public void SetEnabled(bool enabled, string revision)
     {
-        this.RequireRevision(revision);
+        this.RequireRevision(revision ?? this.Revision ?? "");
         Enabled = enabled;
     }
 

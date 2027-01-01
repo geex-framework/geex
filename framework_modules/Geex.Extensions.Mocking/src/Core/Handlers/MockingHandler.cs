@@ -1,5 +1,7 @@
+using Geex.Extensions.Authentication;
 using Geex.Extensions.Mocking.Core.Entities;
 using Geex.Extensions.Mocking.Requests;
+using Microsoft.Extensions.DependencyInjection;
 using MediatX;
 using Microsoft.AspNetCore.Http;
 using QRCoder;
@@ -7,6 +9,7 @@ using QRCoder;
 namespace Geex.Extensions.Mocking.Core.Handlers;
 
 public class MockingHandler :
+    IRequestHandler<CreateMockRuleRequest, MockRule>,
     IRequestHandler<CreateMockWechatAuthorizationRequest, MockWechatAuthorizationView>,
     IRequestHandler<ConfirmMockWechatAuthorizationRequest, MockWechatAuthorizationView>,
     IRequestHandler<GetMockWechatAuthorizationStatusRequest, MockWechatAuthorizationView>,
@@ -19,6 +22,17 @@ public class MockingHandler :
     {
         _uow = uow;
         _httpContextAccessor = httpContextAccessor;
+    }
+
+    /// <summary>pims 旧契约：创建模拟规则（仅超管）。</summary>
+    public async Task<MockRule> Handle(CreateMockRuleRequest request, CancellationToken cancellationToken)
+    {
+        if (!_uow.ServiceProvider.GetRequiredService<ICurrentUser>().IsSuperAdmin)
+            throw new BusinessException(GeexExceptionType.Forbidden, message: "仅超级管理员可创建模拟规则.");
+        var rule = _uow.Attach(new MockRule(request.Name, request.Target, request.Operation, request.Outcome,
+            request.Match, request.Response, request.Priority, request.DelayMilliseconds, request.Enabled));
+        await _uow.SaveChanges(cancellationToken);
+        return rule;
     }
 
     public Task<MockWechatAuthorizationView> Handle(CreateMockWechatAuthorizationRequest request, CancellationToken cancellationToken)

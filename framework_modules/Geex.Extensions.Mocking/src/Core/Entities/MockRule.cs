@@ -42,7 +42,7 @@ public partial class MockRule : Entity<MockRule>, IRevisioned
 
     public void Update(EditMockRuleRequest request)
     {
-        this.RequireRevision(request.Id, request.Revision);
+        this.RequireRevision(request.Id, request.Revision ?? this.Revision ?? "");
         Name = request.Name;
         Target = request.Target;
         Operation = request.Operation;
@@ -56,7 +56,7 @@ public partial class MockRule : Entity<MockRule>, IRevisioned
 
     public void SetEnabled(bool enabled, string revision)
     {
-        this.RequireRevision(revision);
+        this.RequireRevision(revision ?? this.Revision ?? "");
         Enabled = enabled;
     }
 

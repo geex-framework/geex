@@ -15,6 +15,7 @@ using Geex.MultiTenant;
 namespace Geex.Extensions.MultiTenant.Core.Handlers
 {
     public class TenantHandler : ICommonHandler<ITenant, Tenant>,
+        IRequestHandler<CreateTenantRequest, ITenant>,
         IRequestHandler<ProvisionTenantRequest, ITenant>,
         IRequestHandler<EditTenantRequest, ITenant>,
         IRequestHandler<SetTenantAvailabilityRequest, bool>,
@@ -24,6 +25,10 @@ namespace Geex.Extensions.MultiTenant.Core.Handlers
         /// <inheritdoc />
         public IUnitOfWork Uow { get; }
         private readonly IExternalTenantSyncProvider _externalTenantSyncProvider;
+
+        /// <summary>pims 旧契约：创建租户（转调 V11 Uow.Create 创建链）。</summary>
+        public Task<ITenant> Handle(CreateTenantRequest request, CancellationToken cancellationToken)
+            => Task.FromResult<ITenant>(Uow.Create(request));
 
         public TenantHandler(IUnitOfWork uow, IExternalTenantSyncProvider externalTenantSyncProvider)
         {

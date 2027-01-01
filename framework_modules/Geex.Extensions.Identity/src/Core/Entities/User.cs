@@ -136,8 +136,11 @@ namespace Geex.Extensions.Identity.Core.Entities
             ApplyValidatedOrgs(codes, OrgCodes.Where(moved.ContainsKey).Select(code => moved[code]));
         }
 
-        public void AssignOrgs(params IEnumerable<string> orgs) =>
+        public Task AssignOrgs(params IEnumerable<string> orgs)
+        {
             ApplyValidatedOrgs(this.RequireTracked().RequireOrganizations(TenantCode, orgs));
+            return Task.CompletedTask;
+        }
 
         internal void ApplyValidatedOrgs(List<Org> organizations) =>
             ApplyValidatedOrgs(organizations.Select(org => org.Code).ToList(), organizations);
