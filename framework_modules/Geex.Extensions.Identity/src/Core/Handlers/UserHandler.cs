@@ -47,7 +47,7 @@ namespace Geex.Extensions.Identity.Core.Handlers
         {
             var user = Uow.Create(request);
             Uow.Attach(user);
-            return Task.FromResult(user);
+            return Task.FromResult<IUser>(user);
         }
 
         /// <summary>Handles a request</summary>
