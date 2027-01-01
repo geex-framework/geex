@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Geex.Extensions.Mocking.Core.Entities;
 using MediatX;
 
 namespace Geex.Extensions.Mocking.Requests;
