@@ -42,6 +42,43 @@ list-page-layout .toolbar {
   .ant-table-cell-fix-left a:not(:hover, :focus) { color: #433b93; font-weight: 500; }
 }
 
+.st {
+  // Clip the content, leaving the pinned cell free to cast its shadow over the scrolling columns.
+  .text-truncate:is(.ant-table-cell-fix-left-last, .ant-table-cell-fix-right-first) {
+    overflow: visible;
+
+    > st-td, > span:only-child, .ant-table-column-title {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  .text-truncate.ant-table-cell-fix-left-last::after { transform: translateX(100%); }
+  .text-truncate.ant-table-cell-fix-right-first::after { transform: translateX(-100%); }
+
+  .ant-table-bordered {
+    .ant-table-cell-fix-left-last::after { right: -@border-width-base; }
+
+    // Cover subpixel seams where scrolling cells pass behind a pinned column.
+    :is(.ant-table-cell-fix-left, .ant-table-cell-fix-right) {
+      box-shadow: 0 -.5px @table-border-color, 0 .5px @table-border-color;
+    }
+  }
+}
+
+// A reused tab can reset its scroll position without a scroll event reaching the table.
+.ant-table-cell-fix-left-last, .ant-table-cell-fix-right-first { container-type: scroll-state; }
+@geex-unpinned: ~"not (scroll-state(stuck: left) or scroll-state(stuck: right))";
+@container @geex-unpinned {
+  .ant-table-cell-fix-left-last::after,
+  .ant-table-cell-fix-right-first::after { display: none; }
+}
+@supports not (container-type: scroll-state) {
+  .ant-table:not(.ant-table-ping-left) .ant-table-cell-fix-left-last::after,
+  .ant-table:not(.ant-table-ping-right) .ant-table-cell-fix-right-first::after { display: none; }
+}
+
 .ant-table-wrapper .ant-table-pagination {
   margin: 14px 0 10px;
   color: #566782;
@@ -79,7 +116,8 @@ list-page-layout .ant-table-tbody > tr.ant-table-row:has(> td > st-td > .ant-che
   &:hover > td { background-color: @table-selected-row-hover-bg; }
 }
 
-.ant-table-wrapper .ant-table-container tr > :is(th, td):not(.text-center, .ant-table-selection-column) {
+// Zorro offsets full-width placeholder and expanded rows by its own cell padding.
+.ant-table-wrapper .ant-table-container tr > :is(th, td):not(.text-center, .ant-table-selection-column, .nz-disable-td) {
   padding-inline: 9px;
   @media (min-width: 1600px) { padding-inline: 12px; }
 }

@@ -35,6 +35,10 @@ describe("delon core boundary", () => {
     assert.match(css, /--geex-sticky-top:\s*calc\(40px \+ 35px\)/);
     assert.match(css, /--geex-panel-gap:\s*10px/);
     assert.match(css, /--geex-panel-gap:\s*12px/);
+    // Less can turn scroll-state(...) into an invalid "scroll-state (...)" in a combined query.
+    assert.match(css, /@container not \(scroll-state\(stuck: left\) or scroll-state\(stuck: right\)\)/);
+    assert.match(css, /\.st \.text-truncate\.ant-table-cell-fix-left-last::after\s*\{[^}]*translateX\(100%\)/);
+    assert.match(css, /\.st \.text-truncate\.ant-table-cell-fix-right-first::after\s*\{[^}]*translateX\(-100%\)/);
     assert.match(css, /mask:\s*url\([^)]*brand\.png/);
   });
 

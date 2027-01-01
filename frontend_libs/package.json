@@ -2,15 +2,25 @@
   "name": "@geexcode/frontend-libs",
   "private": true,
   "packageManager": "pnpm@10.14.0",
+  "devDependencies": {
+    "@angular/platform-browser": "20.3.26"
+  },
   "pnpm": {
     "overrides": {
-      "@angular/animations": "20.3.0",
-      "@angular/common": "20.3.0",
-      "@angular/compiler": "20.3.0",
-      "@angular/core": "20.3.0",
-      "@angular/forms": "20.3.0",
-      "@angular/router": "20.3.0",
-      "ng-zorro-antd": "20.1.0"
+      "@angular/animations": "20.3.26",
+      "@angular/common": "20.3.26",
+      "@angular/compiler": "20.3.26",
+      "@angular/compiler-cli": "20.3.26",
+      "@angular/core": "20.3.26",
+      "@angular/forms": "20.3.26",
+      "@angular/router": "20.3.26",
+      "@angular-devkit/core": "20.3.43",
+      "@angular-devkit/schematics": "20.3.43",
+      "@angular-devkit/schematics-cli": "20.3.43",
+      "@apollo/client": "4.3.8",
+      "apollo-angular": "14.2.0",
+      "ng-zorro-antd": "20.4.4",
+      "rimraf@5": "6.0.1"
     }
   }
 }
