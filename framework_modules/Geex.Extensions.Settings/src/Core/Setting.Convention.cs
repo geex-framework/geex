@@ -1,4 +1,5 @@
 ﻿using HotChocolate.Types;
+using Geex.Extensions.Settings.Core.Handlers;
 
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
