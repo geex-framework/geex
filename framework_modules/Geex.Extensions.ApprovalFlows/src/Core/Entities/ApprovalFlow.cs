@@ -49,7 +49,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
         var nodes = string.IsNullOrWhiteSpace(data.TemplateId)
             ? inputs.Select((input, index) => new ApprovalFlowNode(input, index)).ToList()
-            : SnapshotTemplate(ApprovalFlowTemplate.RequireForFlowStart(uow, data.TemplateId), inputs, data.TemplateRevision);
+            : SnapshotTemplate(ApprovalFlowTemplate.RequireForFlowStart(uow, data.TemplateId), inputs, data.TemplateRevision, uow);
         Initialize(uow, nodes, data.FormValues, data.Organization);
     }
 
@@ -64,7 +64,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
 
         SetDefinition(template.Name, template.Description, template.Nodes.Count);
         CreatorUserId = RequireCreator(uow);
-        Initialize(uow, SnapshotTemplate(template), []);
+        Initialize(uow, SnapshotTemplate(template, work: uow), []);
     }
 
     private void SetDefinition(string? name, string? description, int nodeCount)
@@ -76,7 +76,7 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
     }
 
     private List<ApprovalFlowNode> SnapshotTemplate(ApprovalFlowTemplate template,
-        IReadOnlyList<IApprovalFlowNodeData>? inputs = null, string? revision = null)
+        IReadOnlyList<IApprovalFlowNodeData>? inputs = null, string? revision = null, IUnitOfWork? work = null)
     {
         if (!string.IsNullOrEmpty(template.OrgCode))
         {
@@ -107,7 +107,8 @@ public partial class ApprovalFlow : Entity<ApprovalFlow>, ITenantFilteredEntity,
         Tags = [.. template.Tags];
         FormFields = template.FormFields.Select(x => x.Copy()).ToList();
         return definitions
-            .Select((definition, i) => new ApprovalFlowNode(definition, inputs != null && i < inputs.Count ? inputs[i].AuditUserId : null))
+            .Select((definition, i) => new ApprovalFlowNode(definition, inputs != null && i < inputs.Count ? inputs[i].AuditUserId : null,
+                work?.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true))
             .ToList();
     }
 

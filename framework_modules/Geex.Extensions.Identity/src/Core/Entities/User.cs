@@ -218,7 +218,8 @@ namespace Geex.Extensions.Identity.Core.Entities
             {
                 if (!changed.Contains(target.Id)) continue;
                 var role = DbContext.MemoryDataCache.Get<Role>(target.Id);
-                if (role == null || (role.TenantCode ?? "") != (TenantCode ?? ""))
+                var legacyRoleAssignment = ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+                if (role == null || (!legacyRoleAssignment && (role.TenantCode ?? "") != (TenantCode ?? "")))
                     throw new WriteConflictException(WriteConflictReason.SelectionChanged, "所选角色已变化, 请刷新后重新选择.");
                 role.RequireRevision(target.Revision ?? role.Revision ?? "");
                 role.MarkRevisionChanged();

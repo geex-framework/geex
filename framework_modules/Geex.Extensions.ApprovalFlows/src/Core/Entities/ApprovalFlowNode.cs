@@ -37,10 +37,11 @@ public partial class ApprovalFlowNode : Entity<ApprovalFlowNode>, IRevisioned
         uow?.Attach(this);
     }
 
-    internal ApprovalFlowNode(ApprovalFlowNodeTemplate data, string? auditUserId)
+    internal ApprovalFlowNode(ApprovalFlowNodeTemplate data, string? auditUserId, bool allowUnassigned = false)
         : this()
     {
-        AuditUserId = RequireApprover(string.IsNullOrWhiteSpace(auditUserId) ? data.AuditUserId : auditUserId);
+        var approver = string.IsNullOrWhiteSpace(auditUserId) ? data.AuditUserId : auditUserId;
+        AuditUserId = allowUnassigned ? approver : RequireApprover(approver);
         this.FormFields = data.FormFields.Select(x => x.Copy()).ToList();
         this.Description = data.Description;
         this.IsFromTemplate = true;
