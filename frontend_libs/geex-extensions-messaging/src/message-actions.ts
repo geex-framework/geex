@@ -1,5 +1,5 @@
 import { Injectable, InjectionToken, Injector, inject, makeEnvironmentProviders } from "@angular/core";
-import { geex, type GeexMutation } from "@geexcode/geex-angular";
+import { geex, GeexMutation } from "@geexcode/geex-angular";
 
 import type { ReceivedMessage } from "./messaging.types";
 
