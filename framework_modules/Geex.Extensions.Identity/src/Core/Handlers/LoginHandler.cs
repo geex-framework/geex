@@ -204,7 +204,9 @@ namespace Geex.Extensions.Identity.Core.Handlers
         private async Task<UserLoginIdentity> ResolveExternalIdentity(LoginProviderEnum loginProvider, string code)
         {
             var loginProviderInstance = _loginProviders.FirstOrDefault(x => x.Provider == loginProvider);
-            if (loginProviderInstance == null || loginProvider == LoginProviderEnum.Local ||
+            var legacyLocal = loginProvider == LoginProviderEnum.Local &&
+                _uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+            if (loginProviderInstance == null || (loginProvider == LoginProviderEnum.Local && !legacyLocal) ||
                 loginProvider == LoginProviderEnum.PersonalAccessToken)
                 throw new BusinessException(GeexExceptionType.ValidationFailed, message: "请使用有效的外部登录提供方.");
             var identity = await loginProviderInstance.ResolveUserLoginIdentity(code);

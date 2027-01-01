@@ -25,7 +25,10 @@ internal static class SessionBinding
         if (principal?.Identity is not ClaimsIdentity identity || identity.FindUserId() is not { Length: > 0 } id ||
             identity.FindFirst(ClaimType)?.Value is not { Length: > 0 } binding) return false;
 
-        return await UserSession.IsActiveAsync(uow, id, identity.GetLoginProvider(), binding, cancellationToken);
+        var provider = identity.GetLoginProvider();
+        var allowDisabled = provider.Value == "WechatMiniProgram" &&
+            uow.ServiceProvider.GetService<LegacyIdentityBehaviorOptions>()?.Enabled == true;
+        return await UserSession.IsActiveAsync(uow, id, provider, binding, cancellationToken, allowDisabled);
     }
 
     internal static bool Matches(this UserSession session, ClaimsIdentity? identity) =>

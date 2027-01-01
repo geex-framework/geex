@@ -401,6 +401,7 @@ namespace Geex.Extensions.Authentication
         {
             services.AddScoped<ICurrentUser, CurrentUser>();
             services.AddScoped<IClaimsTransformation, GeexClaimsTransformation>();
+            services.AddTransient<ILoginProvider, Core.Providers.LocalLoginProvider>();
 
             var tokenValidationParameters = new TokenValidationParameters();
             ConfigTokenValidationParameters(tokenValidationParameters, cert, moduleOptions, geexCoreModuleOptions);

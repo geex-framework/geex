@@ -137,7 +137,8 @@ public partial class UserSession : Entity<UserSession>
     }
 
     internal static async Task<bool> IsActiveAsync(
-        IUnitOfWork uow, string userId, LoginProviderEnum provider, string binding, CancellationToken cancellationToken)
+        IUnitOfWork uow, string userId, LoginProviderEnum provider, string binding, CancellationToken cancellationToken,
+        bool allowDisabled = false)
     {
         var session = await uow.DbContext.Collection<UserSession>().WithReadPreference(ReadPreference.Primary)
             .Find(x => x.UserId == userId && x.LoginProvider == provider).FirstOrDefaultAsync(cancellationToken);
@@ -147,7 +148,7 @@ public partial class UserSession : Entity<UserSession>
 
         using var filters = uow.DbContext.DisableAllDataFilters();
         var user = uow.Query<IAuthUser>().GetById(userId);
-        if (user == null || !user.IsEnable || user.SessionStamp != session.UserStamp) return false;
+        if (user == null || (!allowDisabled && !user.IsEnable) || user.SessionStamp != session.UserStamp) return false;
         var tenant = ReadTenant(uow, user.TenantCode);
         return tenant is not { IsEnabled: false } && tenant?.SessionStamp == session.TenantStamp;
     }
