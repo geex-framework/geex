@@ -88,7 +88,7 @@ export abstract class RoutedListComponent<
     if (this.routeLoadFailed() || !params || this.pageConflict.has(rows)) return;
     const valid = () => current() && params === this.params() && rows === this.data() &&
       !this.pageConflict.has(rows) && !this.loading() && !this.mutation.pending() && !this.selection.busy();
-    const page = requireListPage(await loadPage(params));
+    const page = requireListPage(await loadPage.call(this, params));
     if (!valid()) return;
     if (!this.selection.rows().length) return this.applyPage(params, page, sourceUrl, true);
     // A known conflict must not stop the scan before it reaches later selections.
@@ -98,7 +98,7 @@ export abstract class RoutedListComponent<
     });
     if (!reviewed().length) return;
     const result = await readSelection(this.selection, page.items, page.totalCount, Math.max(1, params.ps ?? 10), {
-      reviewed, pi: params.pi ?? 1, loadPage: (pi, ps) => loadPage({ ...params, pi, ps }),
+      reviewed, pi: params.pi ?? 1, loadPage: (pi, ps) => loadPage.call(this, { ...params, pi, ps }),
       loadSelected: this.selectedPageLoader(params), current: valid,
     });
     if (!valid() || !result) return;
@@ -181,7 +181,7 @@ export abstract class RoutedListComponent<
     const sourceUrl = this.loadedUrl;
     let page;
     try {
-      page = requireListPage(await loadPage(params));
+      page = requireListPage(await loadPage.call(this, params));
     } catch (error) {
       if (params !== this.params() || sourceUrl !== this.loadedUrl) return;
       // handleRouteReload owns cleanup while loading. Direct callers have no outer error handler.

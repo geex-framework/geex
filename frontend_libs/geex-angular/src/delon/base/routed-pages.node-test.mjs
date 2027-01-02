@@ -3021,3 +3021,51 @@ it("queues a single active check, invalidates late results and cancels the old d
   changes.notify();
   assert.equal(timers.size, 0);
 });
+
+const { RoutedListComponent } = load("./routed-list.component.base.ts", {
+  Component: () => target => target,
+  gql: () => ({}),
+  computed,
+  RoutedComponent: class {},
+  requireListPage: page => page,
+  IncompleteListPageError: class extends Error {},
+  readSelection: async (_selection, _items, _totalCount, _ps, opts) => {
+    if (opts?.loadPage) await opts.loadPage(2, _ps);
+    return undefined;
+  },
+});
+
+it("RoutedListComponent invokes prototype-style loadPage with the component instance as receiver", async () => {
+  const paramsObj = { pi: 1, ps: 10 };
+  const rowsList = [{ id: "r1" }];
+  const receivers = [];
+  const applied = [];
+  const mock = {
+    loadedUrl: "/roles",
+    params: () => paramsObj,
+    data: () => rowsList,
+    loading: () => false,
+    routeLoadFailed: () => false,
+    pageConflict: { has: () => false },
+    mutation: { pending: () => false },
+    selection: { busy: () => false, rows: () => [rowsList[0]], isRejected: () => false },
+    msgSrv: { error: () => {} },
+    I18N: { Geex: {} },
+    applyPage: async (_params, page) => { applied.push(page); },
+    selectedPageLoader: () => undefined,
+    onRouteLoadFailed: () => { throw new Error("onRouteLoadFailed must not run"); },
+    loadPage(params) {
+      if (!this || !this.applyPage) throw new Error("loadPage lost component receiver");
+      receivers.push(this);
+      return Promise.resolve({ items: rowsList, totalCount: 1 });
+    },
+  };
+
+  await RoutedListComponent.prototype.onRouted.call(mock, paramsObj);
+  assert.equal(applied.length, 1);
+
+  receivers.length = 0;
+  await RoutedListComponent.prototype.checkDataChange.call(mock);
+  assert.ok(receivers.length >= 2, "checkDataChange and readSelection loadPage should both run");
+  assert.ok(receivers.every(r => r === mock), "every loadPage call must receive the component instance");
+});
