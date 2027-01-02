@@ -370,6 +370,61 @@ public class CaptchaApiTests : TestsBase
         await SendSms(client, phone, CaptchaPurpose.Register);
     }
 
+    [Fact]
+    public async Task BypassValidationDoesNotAcquireSmsCooldown()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var options = ScopedService.GetRequiredService<Microsoft.Extensions.Options.IOptions<CaptchaModuleOptions>>().Value;
+        var redis = ScopedService.GetRequiredService<IRedisDatabase>().Database;
+        const string phone = "13900000281";
+        var previousBypass = options.BypassValidation;
+        var previousCooldown = options.EnableSmsCooldown;
+        options.BypassValidation = true;
+        options.EnableSmsCooldown = true;
+        try
+        {
+            var request = new SendCaptchaRequest { CaptchaProvider = CaptchaProvider.Sms, Purpose = CaptchaPurpose.Register, SmsCaptchaPhoneNumber = phone };
+            var first = await work.Request(request);
+            var second = await work.Request(request);
+            first.Key.ShouldNotBeNullOrWhiteSpace();
+            second.Key.ShouldNotBeNullOrWhiteSpace();
+            first.Key.ShouldNotBe(second.Key);
+            (await redis.KeyExistsAsync($"SmsCaptchaCooldown::{phone}")).ShouldBeFalse();
+            VirtualSmsStore.Sent.Count(x => x.Phone == phone).ShouldBe(0);
+        }
+        finally
+        {
+            options.BypassValidation = previousBypass;
+            options.EnableSmsCooldown = previousCooldown;
+        }
+    }
+
+    [Fact]
+    public async Task DisabledSmsCooldownAllowsConsecutiveSends()
+    {
+        var work = ScopedService.GetRequiredService<IUnitOfWork>();
+        var options = ScopedService.GetRequiredService<Microsoft.Extensions.Options.IOptions<CaptchaModuleOptions>>().Value;
+        var redis = ScopedService.GetRequiredService<IRedisDatabase>().Database;
+        const string phone = "13900000282";
+        var previousBypass = options.BypassValidation;
+        var previousCooldown = options.EnableSmsCooldown;
+        options.BypassValidation = false;
+        options.EnableSmsCooldown = false;
+        try
+        {
+            var request = new SendCaptchaRequest { CaptchaProvider = CaptchaProvider.Sms, Purpose = CaptchaPurpose.Register, SmsCaptchaPhoneNumber = phone };
+            await work.Request(request);
+            await work.Request(request);
+            VirtualSmsStore.Sent.Count(x => x.Phone == phone).ShouldBe(2);
+            (await redis.KeyExistsAsync($"SmsCaptchaCooldown::{phone}")).ShouldBeFalse();
+        }
+        finally
+        {
+            options.BypassValidation = previousBypass;
+            options.EnableSmsCooldown = previousCooldown;
+        }
+    }
+
     [Theory]
     [InlineData("Image", "PasswordLogin", "", null)]
     [InlineData("Image", "Register", "a", null)]

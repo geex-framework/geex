@@ -47,6 +47,6 @@ order.Confirm();
 
 图片用途省略 `phone`, 例如 `await work.SendCaptchaAsync(OrderCaptchas.Export, userId, cancellationToken: cancellationToken)`. 业务 GraphQL 字段可直接返回 `Geex.Extensions.Captcha.Core.Captcha` 并选择 `key`/`imageBase64`. 自定义接口只返回展示和提交所需的信息, 验证码明文留在服务端. 匿名 `generateCaptcha` 只接受内置认证请求.
 
-验证码有效期为 5 分钟. 同租户同手机号跨用途共用 60 秒发送间隔. 错误的租户/用途/目标或输入不消耗凭证. 核销成功后凭证立即失效, 即使后续保存失败也要重新获取.
+验证码有效期为 5 分钟. 默认同租户同手机号跨用途共用 60 秒发送间隔(锁 TTL 与文案同为 60 秒, 发送失败释放占位); `BypassValidation=true` 或 `EnableSmsCooldown=false`(宿主自带防刷或关闭防刷回退原生路径时使用)时不占冷却锁. 错误的租户/用途/目标或输入不消耗凭证. 核销成功后凭证立即失效, 即使后续保存失败也要重新获取.
 
 [用途声明和签发入口](src/Abstractions/BusinessCaptcha.cs) / [发送及消费](src/Core/Handlers/CaptchaHandler.cs) / [回归用例](../Geex.Tests/FeatureTests/Captcha.Api.Tests.cs)

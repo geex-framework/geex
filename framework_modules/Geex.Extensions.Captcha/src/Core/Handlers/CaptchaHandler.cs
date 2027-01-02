@@ -25,7 +25,9 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
     private static readonly TimeSpan CaptchaLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan SmsCooldown = TimeSpan.FromSeconds(60);
     private readonly IDatabase _database = cache.Database;
-    private readonly CaptchaModuleOptions _options = options?.Value ?? new CaptchaModuleOptions();
+    private readonly CaptchaModuleOptions _options = options?.Value
+        ?? uow.ServiceProvider.GetService<CaptchaModuleOptions>()
+        ?? new CaptchaModuleOptions();
     private string Tenant => currentTenant?.Code ?? string.Empty;
 
     public Task<bool> CanSendSmsAsync(CancellationToken cancellationToken) =>
@@ -69,8 +71,9 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         }
 
         var cooldown = $"SmsCaptchaCooldown:{tenant}:{phone}";
-        // 发送期间先占位, 供应商确认后再从成功时刻计时. 只有本次请求能释放或续期.
-        if (!await _database.LockTakeAsync(cooldown, captcha.Key, CaptchaLifetime))
+        // 仅真实发送且启用原生防刷时占冷却锁；锁 TTL 直接取 SmsCooldown，与提示文案的秒数一致。
+        var applyCooldown = !_options.BypassValidation && _options.EnableSmsCooldown;
+        if (applyCooldown && !await _database.LockTakeAsync(cooldown, captcha.Key, SmsCooldown))
         {
             throw new BusinessException(GeexExceptionType.ValidationFailed,
                 message: $"同一手机号 {SmsCooldown.TotalSeconds} 秒内只能发送一次验证码, 请稍后重试.");
@@ -88,7 +91,10 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
         }
         catch (Exception error)
         {
-            await Task.WhenAll(_database.LockReleaseAsync(key, challenge), _database.LockReleaseAsync(cooldown, captcha.Key));
+            if (applyCooldown)
+                await Task.WhenAll(_database.LockReleaseAsync(key, challenge), _database.LockReleaseAsync(cooldown, captcha.Key));
+            else
+                await _database.LockReleaseAsync(key, challenge);
             if (error is OperationCanceledException && cancellationToken.IsCancellationRequested)
             {
                 throw;
@@ -96,7 +102,7 @@ public class CaptchaHandler(IRedisDatabase cache, IUnitOfWork uow, ICurrentTenan
             throw new BusinessException(GeexExceptionType.ValidationFailed, error, "短信验证码发送失败, 请重试.");
         }
 
-        if (!await _database.LockExtendAsync(cooldown, captcha.Key, SmsCooldown))
+        if (applyCooldown && !await _database.LockExtendAsync(cooldown, captcha.Key, SmsCooldown))
         {
             await _database.LockReleaseAsync(key, challenge);
             throw new BusinessException(GeexExceptionType.ValidationFailed, message: "短信验证码发送超时, 请重新获取.");

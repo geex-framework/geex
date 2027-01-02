@@ -16,7 +16,9 @@ namespace Geex.Extensions.MultiTenant.Core.Utils
             //var ownedOrgCodes = DB.Queryable<User>().Select(x => new { x.Id, x.OrgCodes }).First(x => x.Id == principal.FindUserId()).OrgCodes;
             if (user is ITenantFilteredEntity tenantFiltered)
             {
-                claimsIdentity.AppendClaims(new Claim(GeexClaimType.Tenant, tenantFiltered.TenantCode ?? ""));
+                var tenantCode = tenantFiltered.TenantCode ?? "";
+                if (!claimsIdentity.HasClaim(GeexClaimType.Tenant, tenantCode))
+                    claimsIdentity.AppendClaims(new Claim(GeexClaimType.Tenant, tenantCode));
             }
             return claimsPrincipal;
         }

@@ -16,12 +16,14 @@ namespace Geex.Extensions.Identity.Utils
             var ownedOrgCodes = user.OrgCodes ?? [];
             foreach (var ownedOrgCode in ownedOrgCodes)
             {
-                claimsIdentity.AppendClaims(new Claim(GeexClaimType.Org, ownedOrgCode, valueType: "array"));
+                if (!claimsIdentity.HasClaim(GeexClaimType.Org, ownedOrgCode))
+                    claimsIdentity.AppendClaims(new Claim(GeexClaimType.Org, ownedOrgCode, valueType: "array"));
             }
 
             foreach (var role in enforcer.GetEnabledRolesForUser(user.Id))
             {
-                claimsIdentity.AppendClaims(new Claim(GeexClaimType.Role, role, valueType: "array"));
+                if (!claimsIdentity.HasClaim(GeexClaimType.Role, role))
+                    claimsIdentity.AppendClaims(new Claim(GeexClaimType.Role, role, valueType: "array"));
             }
 
             var provider = claimsIdentity.GetLoginProvider();
@@ -33,7 +35,8 @@ namespace Geex.Extensions.Identity.Utils
                 {
                     foreach (var claim in login.LoginProviderClaims)
                     {
-                        claimsIdentity.AppendClaims(new Claim(claim.ClaimType, claim.ClaimValue));
+                        if (!claimsIdentity.HasClaim(claim.ClaimType, claim.ClaimValue))
+                            claimsIdentity.AppendClaims(new Claim(claim.ClaimType, claim.ClaimValue));
                     }
                 }
             }

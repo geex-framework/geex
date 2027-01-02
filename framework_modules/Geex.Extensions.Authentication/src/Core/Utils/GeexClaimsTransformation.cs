@@ -46,7 +46,9 @@ namespace Geex.Extensions.Authentication.Core.Utils
             if (cached?.SupplementaryClaims?.Count > 0 && cached.ClaimsUserModifiedOn == user.ModifiedOn &&
                 cached.Matches(principalIdentity))
             {
-                principalIdentity!.AppendClaims(cached.SupplementaryClaims.Select(x => new Claim(x.Type, x.Value)));
+                principalIdentity!.AppendClaims(cached.SupplementaryClaims
+                    .Where(x => !principalIdentity.HasClaim(x.Type, x.Value))
+                    .Select(x => new Claim(x.Type, x.Value)));
                 return principal;
             }
 
@@ -65,13 +67,18 @@ namespace Geex.Extensions.Authentication.Core.Utils
                 }
             }
             supplementaryClaims.Add(new GeexClaim(GeexClaimType.Provider, provider));
-            principalIdentity!.AppendClaims(supplementaryClaims);
+            var newClaims = supplementaryClaims
+                .GroupBy(x => (x.Type, x.Value))
+                .Select(g => g.First())
+                .Where(x => !principalIdentity!.HasClaim(x.Type, x.Value))
+                .ToList();
+            principalIdentity!.AppendClaims(newClaims);
 
             var session = user.GetSessionFromDb(provider);
             if (session != null && session.Matches(principalIdentity))
             {
                 await session.RefreshCacheAsync(
-                    supplementaryClaims.Select(x => new SupplementaryClaim(x.Type, x.Value)).ToList(),
+                    newClaims.Select(x => new SupplementaryClaim(x.Type, x.Value)).ToList(),
                     TimeSpan.FromMinutes(10));
             }
 
