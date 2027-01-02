@@ -78,7 +78,7 @@ namespace Geex.Extensions.Authentication.Core.Utils
             if (session != null && session.Matches(principalIdentity))
             {
                 await session.RefreshCacheAsync(
-                    newClaims.Select(x => new SupplementaryClaim(x.Type, x.Value)).ToList(),
+                    supplementaryClaims.Select(x => new SupplementaryClaim(x.Type, x.Value)).ToList(),
                     TimeSpan.FromMinutes(10));
             }
 
